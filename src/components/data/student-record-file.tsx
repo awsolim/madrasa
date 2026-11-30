@@ -1,7 +1,8 @@
 "use client";
 import type { BillingCheck } from "@/lib/finance/billing-check";
 import { PaymentReminderDialog, paymentReminderRequest } from "@/components/data/payment-reminder-dialog";
-import { paymentPeriod, type PaymentStanding } from "@/lib/finance/payment-reminder";
+import type { PaymentStanding } from "@/lib/finance/payment-reminder";
+import { PaymentCheckSummary } from "@/components/data/payment-check-summary";
 import { StudentWithdrawalNotice } from "@/components/data/program-withdrawals";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 import { createPortal } from "react-dom";
@@ -394,7 +395,6 @@ export function FinanceDetailsDrawer({
   const [standingVersion, setStandingVersion] = useState(0);
   const billingCheck = standing?.check ?? initialBillingCheck;
   const timeZone = program.schedule_timezone || "UTC";
-  const stamp = (value: string) => new Date(value).toLocaleString("en-CA", { timeZone, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   const containerRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(containerRef, !childDialogOpen && !reminderOpen, onClose);
   useHideMobileChromeWhileMounted();
@@ -550,18 +550,7 @@ export function FinanceDetailsDrawer({
               <FinanceRecordFact label="Next billing">{financeNextBillingLabel(row)}</FinanceRecordFact>
               <FinanceRecordFact label="Checkout">{checkoutLinkStatus}</FinanceRecordFact>
             </dl>
-            <section className="space-y-3 text-sm leading-6 text-[#52616A]">
-              <div className="flex items-center justify-between"><h3 className="font-semibold text-[#26323A]">Payment check</h3><button type="button" onClick={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} className="press-feedback min-h-10 px-2 font-medium text-[#17624F] underline underline-offset-2">Refresh</button></div>
-              {!standingLoaded ? <p role="status">Checking payment details…</p> : standingError ? <p role="alert" className="text-[#845A1E]">{standingError}</p> : standing ? <>
-                <p>{standing.check.explanation}</p>
-                {standing.check.bills.map(bill => {
-                  const detail = standing.invoices.find(i => i.id === bill.id);
-                  return <div key={bill.id} className="border-l-2 border-[#B42318] pl-3"><p className="font-semibold text-[#B42318]">{new Intl.NumberFormat("en-CA", { style: "currency", currency: bill.currency.toUpperCase() }).format(bill.amountCents / 100)} unpaid</p><p>{paymentPeriod(bill.periodStart, bill.periodEnd, timeZone)}</p><p>Expected {stamp(bill.dueAt)}</p>{detail?.failure ? <p className="mt-1">Stripe: {detail.failure}</p> : null}<p className="mt-1 text-xs">{detail?.nextRetryAt ? `Next automatic attempt: ${stamp(detail.nextRetryAt)}` : "No automatic retry date returned by Stripe."}</p></div>;
-                })}
-                {standing.lastPaid ? <div className="border-t border-[#E3E8E6] pt-3"><p className="font-semibold text-[#26323A]">Last successful payment</p><p>{new Intl.NumberFormat("en-CA", { style: "currency", currency: standing.lastPaid.currency.toUpperCase() }).format(standing.lastPaid.amountCents / 100)} · {stamp(standing.lastPaid.at)}</p><p>Covered {paymentPeriod(standing.lastPaid.periodStart, standing.lastPaid.periodEnd, timeZone)}</p></div> : null}
-                <p className="text-xs text-[#657178]">Checked {stamp(standing.check.checkedAt)}</p>
-              </> : <p>No linked Stripe subscription to check.</p>}
-            </section>
+            <PaymentCheckSummary standing={standing} loading={!standingLoaded} error={standingError} timeZone={timeZone} onRefresh={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} />
             <section className="space-y-2">
             <h3 className="text-sm font-semibold text-[#26323A]">Payment History</h3>
             {historyLoading ? (
