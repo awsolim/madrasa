@@ -6,7 +6,7 @@ import { invoiceBillingCoverage } from "@/lib/finance/invoice-coverage";
 
 // Bounded, read-only checks. A truncated history is explicitly 'Review needed'.
 // There is no recurring polling and no Stripe or database mutation here.
-export async function checkStripeBilling(stripe: Stripe, subscriptionId: string, options: Stripe.RequestOptions | undefined, deadline = Date.now() + 25_000, month?: { value: string; timeZone: string }): Promise<BillingCheck> {
+export async function checkStripeBilling(stripe: Stripe, subscriptionId: string, options: Stripe.RequestOptions | undefined, deadline = Date.now() + 25_000, month?: { value: string; timeZone: string }, observe?: (invoices: Stripe.Invoice[]) => void): Promise<BillingCheck> {
   function requestOptions() {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error("Billing check time limit reached.");
@@ -19,6 +19,7 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
   let completeLines = true;
   for (let page = 0; page < 3; page++) {
     const result = await stripe.invoices.list({ subscription: subscriptionId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) }, requestOptions());
+    observe?.(result.data);
     for (const invoice of result.data) {
       const coverage = invoiceBillingCoverage(invoice);
       const periods = coverage.periods;

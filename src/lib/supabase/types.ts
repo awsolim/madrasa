@@ -3,6 +3,12 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      invoice_payment_reminders: {
+        Row: { program_id: string; invoice_id: string; student_profile_id: string; recipient_profile_id: string; actor_profile_id: string; attempt_id: string; attempted_at: string; sent_at: string | null; status: string };
+        Insert: { program_id: string; invoice_id: string; student_profile_id: string; recipient_profile_id: string; actor_profile_id: string; status: string };
+        Update: { status?: string; sent_at?: string | null };
+        Relationships: [];
+      };
       mosques: {
         Row: {
           id: string;
@@ -780,6 +786,10 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      claim_invoice_payment_reminder: {
+        Args: { p_program_id: string; p_invoice_id: string; p_student_id: string; p_recipient_id: string; p_actor_id: string };
+        Returns: string | null;
+      };
       resolve_public_program_link: {
         Args: { p_mosque_slug: string; p_reference: string };
         Returns: { program_id: string; canonical_slug: string }[];

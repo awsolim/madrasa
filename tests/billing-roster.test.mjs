@@ -24,6 +24,7 @@ function render({ filter, checks = {}, error = null, data = true, applicants = [
     if (name.endsWith('/client-cache')) return { getCachedSessionSnapshot: () => ({ user: { id: 'viewer' } }) };
     if (name.endsWith('/query-cache')) return { useCachedQuery: key => { assert.ok(key.endsWith(':' + selectedMonth)); return { data: data ? { checks, checkedAt, month: responseMonth } : undefined, error, refetch: async () => {} }; } };
     if (name.endsWith('/use-refresh-on-return')) return { useRefreshOnReturn() {} };
+    if (name.endsWith('/payment-reminder-dialog')) return { PaymentReminderDialog: () => null };
     if (name.endsWith('/utils')) return { cn: (...items) => items.filter(Boolean).join(' ') };
     throw new Error(name);
   } });

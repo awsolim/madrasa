@@ -7,6 +7,7 @@ type SendEmailInput = {
   text: string;
   replyTo?: string | null;
   idempotencyKey?: string;
+  timeoutMs?: number;
 };
 
 type SendEmailResult =
@@ -67,7 +68,7 @@ export function renderEmailShell(input: {
   return `<!doctype html><html><body style="margin:0;background:#f4f1e8;padding:28px 16px;font-family:Arial,Helvetica,sans-serif;color:#26323a;"><div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3ded3;border-radius:20px;padding:30px;"><p style="margin:0 0 10px;color:#17624f;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;">${escapeHtml(input.eyebrow || "Madrasa")}</p><h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#26323a;">${escapeHtml(input.title)}</h1><div style="font-size:15px;line-height:1.7;color:#52616a;">${input.body}</div>${actionHtml}<p style="margin:30px 0 0;border-top:1px solid #ece8df;padding-top:18px;color:#7b858c;font-size:12px;line-height:1.6;">This is an account notification from Madrasa.</p></div></body></html>`;
 }
 
-export async function sendEmail({ to, subject, html, text, replyTo, idempotencyKey }: SendEmailInput): Promise<SendEmailResult> {
+export async function sendEmail({ to, subject, html, text, replyTo, idempotencyKey, timeoutMs }: SendEmailInput): Promise<SendEmailResult> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM_EMAIL;
   const isTestEnvironment = process.env.MADRASA_TEST_ENVIRONMENT === "true";
@@ -87,6 +88,7 @@ export async function sendEmail({ to, subject, html, text, replyTo, idempotencyK
 
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",

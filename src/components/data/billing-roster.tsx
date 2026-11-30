@@ -10,6 +10,7 @@ import { getCachedSessionSnapshot, loadCachedSession } from "@/lib/client-cache"
 import { useCachedQuery } from "@/lib/query-cache";
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
 import { cn } from "@/lib/utils";
+import { PaymentReminderDialog } from "@/components/data/payment-reminder-dialog";
 
 type Program = Database["public"]["Tables"]["programs"]["Row"];
 type CheckResponse = { checks: Record<string, BillingCheck>; checkedAt: string; month: string };
@@ -28,6 +29,8 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   const [search, setSearch] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [checkFailure, setCheckFailure] = useState<string | null>(null);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderMessage, setReminderMessage] = useState<string | null>(null);
   const viewerId = getCachedSessionSnapshot()?.user.id;
   const { data, error, refetch } = useCachedQuery<CheckResponse>(viewerId ? `billing-month:${program.id}:${viewerId}:${selectedMonth}` : null, async () => {
     try {
@@ -115,6 +118,9 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
       {filters.map(([value, label]) => <button key={value} type="button" onClick={() => setFilter(value)} aria-pressed={filter === value} className={cn("press-feedback flex min-h-11 items-center justify-center gap-2 border-b-2 px-2 text-sm", filter === value ? "border-[#17624F] font-semibold text-[#17624F]" : "border-transparent text-[#657178]")}><span>{label}</span><span className="tabular-nums">{checking ? "—" : entries.filter(entry => matchesFilter(entry.check.group, value)).length + (value === "attention" ? awaiting.length : 0)}</span></button>)}
     </div>
     <input aria-label="Search student or parent" placeholder="Search student or parent" value={search} onChange={event => setSearch(event.target.value)} className="min-h-11 w-full rounded-xl border border-[#D6DCE0] bg-[#F8FAFB] px-3 text-sm focus-visible:outline-[#17624F]" />
+    {filter === "attention" && !checking && visible.some(e => e.check.bills.length) ? <div className="flex justify-end"><button type="button" onClick={() => setRemindersOpen(true)} className="press-feedback min-h-10 rounded-lg bg-[#17624F] px-3 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Remind unpaid</button></div> : null}
+    {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
+    {remindersOpen ? <PaymentReminderDialog programId={program.id} studentIds={visible.filter(e => e.check.bills.length).map(e => e.row.enrollment.student_profile_id)} month={selectedMonth} timeZone={timezone} onClose={() => setRemindersOpen(false)} onSent={setReminderMessage} /> : null}
     {error || checkFailure ? <p role="status" className="text-sm text-[#845A1E]">Couldn’t refresh payments. Try again.</p> : null}
     {checking ? <div role="status" aria-busy="true" aria-label="Checking payments" className="flex justify-center py-10 text-[#17624F]"><svg viewBox="0 0 24 24" className="h-7 w-7 animate-spin" fill="none" aria-hidden><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" opacity="0.2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg><span className="sr-only">Checking payments…</span></div> : <div className="divide-y divide-[#E3E8E6]">
       {visible.map(({ row, check }) => {

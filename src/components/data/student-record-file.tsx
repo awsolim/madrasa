@@ -1,5 +1,7 @@
 "use client";
 import type { BillingCheck } from "@/lib/finance/billing-check";
+import { PaymentReminderDialog, paymentReminderRequest } from "@/components/data/payment-reminder-dialog";
+import { paymentPeriod, type PaymentStanding } from "@/lib/finance/payment-reminder";
 import { StudentWithdrawalNotice } from "@/components/data/program-withdrawals";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 import { createPortal } from "react-dom";
@@ -353,7 +355,7 @@ function RefundPaymentManager({ programId, studentName, payerName, payments, loa
 export function FinanceDetailsDrawer({
   row,
   program,
-  billingCheck,
+  billingCheck: initialBillingCheck,
   initialPaymentHistory,
   initialTab = "overview",
   canViewFinances = true,
@@ -384,9 +386,28 @@ export function FinanceDetailsDrawer({
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [refundManagerOpen, setRefundManagerOpen] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [reminderMessage, setReminderMessage] = useState<string | null>(null);
+  const [standing, setStanding] = useState<PaymentStanding | null>(null);
+  const [standingLoaded, setStandingLoaded] = useState(false);
+  const [standingError, setStandingError] = useState<string | null>(null);
+  const [standingVersion, setStandingVersion] = useState(0);
+  const billingCheck = standing?.check ?? initialBillingCheck;
+  const timeZone = program.schedule_timezone || "UTC";
+  const stamp = (value: string) => new Date(value).toLocaleString("en-CA", { timeZone, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   const containerRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(containerRef, !childDialogOpen, onClose);
+  useModalFocusTrap(containerRef, !childDialogOpen && !reminderOpen, onClose);
   useHideMobileChromeWhileMounted();
+
+  const needsStanding = activeTab === "finances" || activeTab === "actions";
+  useEffect(() => {
+    if (!canViewFinances || !needsStanding) return;
+    let cancelled = false;
+    void paymentReminderRequest<{ standing: PaymentStanding | null }>(program.id, "payment-standing", { studentProfileId }).then(result => {
+      if (!cancelled) { setStanding(result.standing); setStandingError(null); setStandingLoaded(true); }
+    }).catch(error => { if (!cancelled) { setStandingError(error.message); setStandingLoaded(true); } });
+    return () => { cancelled = true; };
+  }, [canViewFinances, needsStanding, program.id, studentProfileId, standingVersion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -445,6 +466,7 @@ export function FinanceDetailsDrawer({
   if (canViewFinances) {
     if (!billingLocked) recordActions.push({ id: "change_price", label: "Manage payment plan", description: "Change paid terms or waive future payments." });
     recordActions.push({ id: "refund_payment", label: "Refund a payment", description: "Review payment history and return a custom amount." });
+    recordActions.push({ id: "payment_reminder", label: "Send payment reminder", description: "Preview reminders for confirmed unpaid invoices." });
   }
   if (!archived) recordActions.push({ id: "add_note", label: "Add note", description: "Add an internal note to this class record." });
   recordActions.push(
@@ -521,18 +543,25 @@ export function FinanceDetailsDrawer({
             <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-[16px] border border-[#E1E8EC] bg-[#FAFCFC] p-4">
               <FinanceRecordFact label="Approved price">{financePrice(row, program)}</FinanceRecordFact>
               <FinanceRecordFact label="Payment plan">{financePaymentType(row, program)}</FinanceRecordFact>
-              <FinanceRecordFact label="Payment status"><span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(billingCheck ? billingCheck.group === "attention" ? "danger" : billingCheck.group === "current" ? "positive" : "warning" : financeBadgeTone(financePaymentStatus(row, program))))}>{billingCheck?.label ?? financePaymentStatus(row, program)}</span></FinanceRecordFact>
+              <FinanceRecordFact label="Payment status">{!standingLoaded ? "Checking…" : standingError ? "Not verified" : <span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(billingCheck ? billingCheck.group === "attention" ? "danger" : billingCheck.group === "current" ? "positive" : "warning" : financeBadgeTone(financePaymentStatus(row, program))))}>{billingCheck?.label ?? financePaymentStatus(row, program)}</span>}</FinanceRecordFact>
               <FinanceRecordFact label="Subscription"><span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(financeBadgeTone(financeSubscriptionStatus(row))))}>{financeSubscriptionStatus(row)}</span></FinanceRecordFact>
               <FinanceRecordFact label="Billing cycle">{row.paymentTerms ? financeBillingCycleLabel(row.paymentTerms, program) : "—"}</FinanceRecordFact>
               <FinanceRecordFact label="Current period">{financeCurrentPeriodLabel(row)}</FinanceRecordFact>
               <FinanceRecordFact label="Next billing">{financeNextBillingLabel(row)}</FinanceRecordFact>
               <FinanceRecordFact label="Checkout">{checkoutLinkStatus}</FinanceRecordFact>
             </dl>
-            {billingCheck ? <div className="space-y-2 text-sm leading-6 text-[#52616A]">
-              <p>{billingCheck.explanation}</p>
-              {billingCheck.bills.map(bill => <p key={bill.id}><strong>{new Intl.NumberFormat("en-CA", { style: "currency", currency: bill.currency.toUpperCase() }).format(bill.amountCents / 100)} unpaid</strong> · Billing period starts {new Date(bill.periodStart).toLocaleDateString("en-CA", { timeZone: program.schedule_timezone || "UTC", month: "long", day: "numeric", year: "numeric" })} · Due {new Date(bill.dueAt).toLocaleDateString("en-CA", { timeZone: program.schedule_timezone || "UTC" })}</p>)}
-              {billingCheck.checkedAt ? <p className="text-xs text-[#657178]">Checked {new Date(billingCheck.checkedAt).toLocaleString("en-CA", { timeZone: program.schedule_timezone || "UTC", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Refresh Billing for an updated check.</p> : null}
-            </div> : null}
+            <section className="space-y-3 text-sm leading-6 text-[#52616A]">
+              <div className="flex items-center justify-between"><h3 className="font-semibold text-[#26323A]">Payment check</h3><button type="button" onClick={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} className="press-feedback min-h-10 px-2 font-medium text-[#17624F] underline underline-offset-2">Refresh</button></div>
+              {!standingLoaded ? <p role="status">Checking payment details…</p> : standingError ? <p role="alert" className="text-[#845A1E]">{standingError}</p> : standing ? <>
+                <p>{standing.check.explanation}</p>
+                {standing.check.bills.map(bill => {
+                  const detail = standing.invoices.find(i => i.id === bill.id);
+                  return <div key={bill.id} className="border-l-2 border-[#B42318] pl-3"><p className="font-semibold text-[#B42318]">{new Intl.NumberFormat("en-CA", { style: "currency", currency: bill.currency.toUpperCase() }).format(bill.amountCents / 100)} unpaid</p><p>{paymentPeriod(bill.periodStart, bill.periodEnd, timeZone)}</p><p>Expected {stamp(bill.dueAt)}</p>{detail?.failure ? <p className="mt-1">Stripe: {detail.failure}</p> : null}<p className="mt-1 text-xs">{detail?.nextRetryAt ? `Next automatic attempt: ${stamp(detail.nextRetryAt)}` : "No automatic retry date returned by Stripe."}</p></div>;
+                })}
+                {standing.lastPaid ? <div className="border-t border-[#E3E8E6] pt-3"><p className="font-semibold text-[#26323A]">Last successful payment</p><p>{new Intl.NumberFormat("en-CA", { style: "currency", currency: standing.lastPaid.currency.toUpperCase() }).format(standing.lastPaid.amountCents / 100)} · {stamp(standing.lastPaid.at)}</p><p>Covered {paymentPeriod(standing.lastPaid.periodStart, standing.lastPaid.periodEnd, timeZone)}</p></div> : null}
+                <p className="text-xs text-[#657178]">Checked {stamp(standing.check.checkedAt)}</p>
+              </> : <p>No linked Stripe subscription to check.</p>}
+            </section>
             <section className="space-y-2">
             <h3 className="text-sm font-semibold text-[#26323A]">Payment History</h3>
             {historyLoading ? (
@@ -575,8 +604,10 @@ export function FinanceDetailsDrawer({
               invalidatePrivateSnapshots(`payment-history:${program.id}:`);
             }}
           /> : <div className="divide-y divide-[#E7ECEF]">
-            {recordActions.map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
+            {recordActions.map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
           </div> : null}
+          {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
+          {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} timeZone={timeZone} onClose={() => setReminderOpen(false)} onSent={setReminderMessage} /> : null}
         </div>
       </div>
     </div>,
