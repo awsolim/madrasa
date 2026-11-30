@@ -56,13 +56,31 @@ require separate reconciliation. Today's waiver or pause does not retrospectivel
 clear earlier months without dated supporting records. A refund does not by
 itself create a new balance owing. This screen is not an audit of unbilled fees.
 
-For new monthly checkouts in Al Tarteel and Weekend School, the first is a full
+For new monthly checkouts in any first-of-month class, the first is a full
 month, the 2nd–25th inclusive is prorated, and the 26th onward has no opening-month
 charge; the first full payment is on the next first at 9 am in the class timezone.
 The dated Al Tarteel November 2026 waiver remains in effect. This changes no
 existing subscription or annual plan. A Stripe checkout already open retains
 its quoted terms; start a fresh checkout to use the current date's policy.
 No migration is required for the cutoff or payment-check screen.
+
+Existing off-cycle subscriptions are audited with
+`node --env-file=.env.local scripts/audit-monthly-calendar.mjs --summary`.
+The audit is read-only and previews future invoices; it never fixes records by
+itself. A reviewed manifest can be applied using `scripts/apply-monthly-calendar.mjs`
+with its exact SHA-256 digest. It refuses stale manifests, price mismatches,
+unrelated schedules and advanced billing arrangements. It never writes directly
+to Supabase; existing Stripe webhooks synchronize schedule IDs.
+
+The calendar transition preserves the current period, uses one explicitly dated
+prorated invoice item at the next renewal, then restores the approved monthly
+price on the first and releases the schedule after that full cycle. Existing
+unpaid invoices are neither waived nor collected by the correction. The app's
+class-wide lifecycle guard still requires individual review while any Stripe
+schedule is attached; individual withdrawal cancellation cancels the schedule too.
+`scripts/test-calendar-alignment.mjs` verifies this in Stripe's sandbox using
+disposable test clocks and fake cards, with no Supabase connection. It requires a
+test key and removes its customers/subscriptions afterward.
 
 ## Learn More
 

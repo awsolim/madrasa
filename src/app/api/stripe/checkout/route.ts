@@ -154,7 +154,7 @@ export async function POST(request: Request) {
       stripe_price_id: dynamicPrice.id,
     };
     const monthlyPlan = isRecurringMonthly
-      ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: paymentTerms.monthly_billing_anchor, schedule_timezone: program.schedule_timezone })
+      ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: program.monthly_billing_anchor === "first_of_month" ? "first_of_month" : paymentTerms.monthly_billing_anchor, schedule_timezone: program.schedule_timezone })
       : null;
     if (monthlyPlan?.waiveOpeningPeriod) {
       Object.assign(checkoutMetadata, {

@@ -35,18 +35,18 @@ for (const id of [program.id, 'c7ab396e-f365-4d73-bdf8-b9da59600240']) {
     assert.equal(monthlyCheckoutPlan(p, new Date('2027-02-01T06:00:00Z')).waiveOpeningPeriod, false);
   });
 }
-test('cutoff handles February, leap day and year rollover without affecting other programs', () => {
+test('calendar cutoff handles February, leap day and year rollover for any first-of-month class', () => {
   for (const [date, expected] of [['2027-02-28T18:00:00Z', '2027-03-01'], ['2028-02-29T18:00:00Z', '2028-03-01'], ['2027-12-31T18:00:00Z', '2028-01-01']]) {
     const plan = monthlyCheckoutPlan(program, new Date(date));
     assert.equal(plan.waiveOpeningPeriod, true);
     assert.ok(new Date(plan.billingAnchor * 1000).toISOString().startsWith(expected));
-    assert.equal(monthlyCheckoutPlan({ ...program, id: 'other' }, new Date(date)).prorateOpeningPeriod, true);
+    assert.equal(monthlyCheckoutPlan({ ...program, id: 'other' }, new Date(date)).waiveOpeningPeriod, true);
   }
 });
-test('same title or another class never inherits the waiver; anniversary billing is unchanged',()=>{
+test('calendar classes share the cutoff while anniversary billing is unchanged',()=>{
   const now=new Date('2026-11-27T18:00:00Z');
-  assert.equal(monthlyCheckoutPlan({...program,id:'other-class'},now).prorateOpeningPeriod,true);
-  assert.equal(monthlyCheckoutPlan({...program,id:undefined},now).prorateOpeningPeriod,true);
+  assert.equal(monthlyCheckoutPlan({...program,id:'other-class'},now).waiveOpeningPeriod,true);
+  assert.equal(monthlyCheckoutPlan({...program,id:undefined},now).waiveOpeningPeriod,true);
   const anniversary=monthlyCheckoutPlan({...program,monthly_billing_anchor:'signup_date'},now);
   assert.equal(anniversary.waiveOpeningPeriod,false);
   assert.equal(anniversary.billingAnchor,undefined);

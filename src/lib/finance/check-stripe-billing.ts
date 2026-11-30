@@ -2,6 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { checkSubscriptionBilling, type BillingCheck, type InvoiceEvidence } from "@/lib/finance/billing-check";
 import { checkSubscriptionBillingMonth } from "@/lib/finance/billing-month";
+import { invoiceBillingCoverage } from "@/lib/finance/invoice-coverage";
 
 // Bounded, read-only checks. A truncated history is explicitly 'Review needed'.
 // There is no recurring polling and no Stripe or database mutation here.
@@ -15,11 +16,13 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
   const invoices: InvoiceEvidence[] = [];
   let startingAfter: string | undefined;
   let complete = false;
+  let completeLines = true;
   for (let page = 0; page < 3; page++) {
     const result = await stripe.invoices.list({ subscription: subscriptionId, limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) }, requestOptions());
     for (const invoice of result.data) {
-      const recurringLines = invoice.lines.data.filter(line => line.parent?.type === "subscription_item_details");
-      const periods = recurringLines.map(line => line.period);
+      const coverage = invoiceBillingCoverage(invoice);
+      const periods = coverage.periods;
+      completeLines &&= coverage.complete;
       const periodStart = periods.length ? Math.min(...periods.map(period => period.start)) : invoice.period_start;
       const periodEnd = periods.length ? Math.max(...periods.map(period => period.end)) : invoice.period_end;
       invoices.push({
@@ -46,7 +49,7 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
     endedAt: subscription.ended_at,
     freeUntil: subscription.metadata.opening_period_waived === "true" && Number.isFinite(firstCharge) ? firstCharge : subscription.trial_end,
   };
-  const completeHistory = complete && subscription.items.data.length === 1 && !subscription.items.has_more;
+  const completeHistory = complete && completeLines && subscription.items.data.length === 1 && !subscription.items.has_more;
   return month ? checkSubscriptionBillingMonth(evidence, invoices, completeHistory, now, month.value, month.timeZone)
     : checkSubscriptionBilling(evidence, invoices, completeHistory, now);
 }

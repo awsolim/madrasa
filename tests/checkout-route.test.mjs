@@ -85,13 +85,23 @@ test('Al Tarteel November registration waives the opening invoice and saves a ca
   assert.match(session.custom_text.submit.message,/No payment today/);
   assert.equal(calls.saved[0].amount_cents,10000);
 });
-test('the waiver cannot affect another class or an annual subscription',async()=>{
-  const other=checkout({terms:{monthly_billing_anchor:'first_of_month'}});
+test('the November exception does not affect another class before the cutoff or an annual subscription',async()=>{
+  const other=checkout({now:new Date('2026-11-15T18:00:00Z'),terms:{monthly_billing_anchor:'first_of_month'}});
   assert.equal((await other.run()).status,200);
   assert.equal(other.calls.sessions[0].subscription_data.proration_behavior,'create_prorations');
   const annual=checkout({program:{id:'6cb4630d-5d08-4f36-9b5b-35b59e8e8620'},terms:{payment_type:'annual',monthly_billing_anchor:'first_of_month'}});
   assert.equal((await annual.run()).status,200);
   assert.equal(annual.calls.sessions[0].metadata.opening_period_waived,undefined);
+});
+
+test('the current calendar policy prevents an old approval from creating anniversary billing',async()=>{
+  for (const [date,proration] of [['2027-01-25T18:00:00Z','create_prorations'],['2027-01-26T18:00:00Z','none']]) {
+    const fixture=checkout({now:new Date(date),program:{monthly_billing_anchor:'first_of_month'},terms:{monthly_billing_anchor:'signup_date'}});
+    assert.equal((await fixture.run()).status,200);
+    assert.equal(fixture.calls.sessions[0].subscription_data.proration_behavior,proration);
+    assert.equal(fixture.calls.sessions[0].subscription_data.billing_cycle_anchor,Date.parse('2027-02-01T09:00:00Z')/1000);
+    assert.equal(fixture.calls.prices[0].unit_amount,10000);
+  }
 });
 test('December Al Tarteel checkout resumes normal payment immediately without carrying November waiver metadata',async()=>{
   const {calls,run}=checkout({now:new Date('2026-12-01T06:00:00Z'),program:{id:'6cb4630d-5d08-4f36-9b5b-35b59e8e8620',schedule_timezone:'America/Resolute'},terms:{monthly_billing_anchor:'first_of_month'}});

@@ -40,7 +40,7 @@ export type MonthlyCheckoutPlan = {
  * Calendar-month policy for first-of-month programs:
  * - the 1st charges normally through the recurring item;
  * - later signups normally pay for the remaining portion of that month;
- * - Assiddiq's two classes waive that opening period after the 25th;
+ * - registrations after the 25th waive the opening period;
  * - the full approved monthly price then renews on the next 1st.
  */
 export function monthlyCheckoutPlan(
@@ -59,10 +59,7 @@ export function monthlyCheckoutPlan(
   // Scope by permanent class ID rather than a mutable title or public slug.
   const novemberException = program.id === "6cb4630d-5d08-4f36-9b5b-35b59e8e8620"
     && current.year === 2026 && current.month === 11;
-  const lateMonth = current.day > 25 && [
-    "6cb4630d-5d08-4f36-9b5b-35b59e8e8620", // Al Tarteel
-    "c7ab396e-f365-4d73-bdf8-b9da59600240", // Weekend School
-  ].includes(program.id ?? "");
+  const lateMonth = current.day > 25;
   const waiveOpeningPeriod = novemberException || lateMonth;
   if (current.day === 1 && !waiveOpeningPeriod) {
     return { billingAnchor: undefined, prorateOpeningPeriod: false, waiveOpeningPeriod: false, firstRecurringChargeAt: nextFirst };
