@@ -1,4 +1,6 @@
 import Stripe from "stripe";
+import { completePaymentMethodUpdate } from "@/lib/finance/complete-payment-method-update";
+import { emailPayerPaymentFailure } from "@/lib/email/payment-failed";
 import { getStripe, getStripeWebhookSecret, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { finalizePaidEnrollment } from "@/lib/finance/finalize-paid-enrollment";
 import { recordFinanceAuditEvent } from "@/lib/finance/audit";
@@ -154,6 +156,7 @@ async function notifyProgramManagers(
 }
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 function webhookErrorMessage(error: unknown) {
   if (error instanceof Error) return error.message;
@@ -448,7 +451,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
   }
 }
 
-async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
+async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotifications = false) {
   const subscriptionRef = invoice.parent?.subscription_details?.subscription ?? null;
   const subscriptionId = typeof subscriptionRef === "string" ? subscriptionRef : subscriptionRef?.id ?? null;
   if (!subscriptionId) {
@@ -495,6 +498,7 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
       .eq("id", subscriptionRow.payment_terms_id);
     if (termsUpdateError) throw termsUpdateError;
   }
+  if (!suppressNotifications) await emailPayerPaymentFailure(supabase, invoice);
 }
 
 async function updateSubscriptionSchedule(schedule: Stripe.SubscriptionSchedule) {
@@ -536,6 +540,11 @@ export async function POST(request: Request) {
   try {
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
       const session = event.data.object as Stripe.Checkout.Session;
+      if (session.mode === "setup" && session.metadata?.purpose === "subscription_payment_method_update") {
+        await completePaymentMethodUpdate(session, createSupabaseServiceClient(), stripeAccountId);
+        return Response.json({ received: true });
+      }
+      if (session.mode === "setup") return Response.json({ received: true });
       // Delayed methods complete Checkout before the money is confirmed. Wait
       // for Stripe's signed success event instead of granting access or asking
       // Stripe to endlessly retry the original unpaid completion event.
@@ -553,7 +562,7 @@ export async function POST(request: Request) {
     }
 
     if (event.type === "invoice.payment_failed") {
-      await handleInvoicePaymentFailed(event.data.object as Stripe.Invoice);
+      await handleInvoicePaymentFailed(event.data.object as Stripe.Invoice, isReconciliation);
     }
 
     if (event.type.startsWith("subscription_schedule.")) {

@@ -897,6 +897,7 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
           <div className="space-y-5">
+            {section === "portal" && viewerHasActiveEnrollment && !isStudentPreview ? <TransitionLink href={`/m/${slug}/portal/classes/${program.id}/payments`} label="Payments" className="press-feedback flex min-h-14 items-center justify-between border-b border-[#DCE3DF] px-2 text-base font-semibold text-[#17624F]"><span>Payments</span><span aria-hidden>›</span></TransitionLink> : null}
             {hasLearningSection ? (
               <DetailSection title={details?.learning_title?.trim() || "What You Will Learn"}>
                 {learningIntro ? <p className="text-sm leading-7 text-[#52616A]">{learningIntro}</p> : null}
@@ -9598,6 +9599,7 @@ function EnrolledClassList({ programs, mosqueSlug }: { programs: ProgramWithTeac
             </div>
             <AudienceDetails age={formatAgeRange(program.age_range_text)} gender={formatGender(program.audience_gender)} />
             <div className="divide-y divide-[#E3E8EC] border-t border-[#E3E8EC]">
+              <TeacherActionLink href={`/m/${mosqueSlug}/portal/classes/${program.id}/payments`} icon={<FinanceIcon />} label="Payments" />
               {program.track_switch_policy !== "disabled" ? (
                 <TeacherActionLink href={`/m/${mosqueSlug}/portal/classes/${program.id}/schedule`} icon={<ScheduleIcon />} label="Schedule Options" />
               ) : null}
