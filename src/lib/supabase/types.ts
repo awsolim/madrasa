@@ -3,6 +3,12 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      enrollment_completion_reminders: {
+        Row: { request_id: string; program_id: string; recipient_profile_id: string; actor_profile_id: string; attempt_id: string; attempted_at: string; sent_at: string | null; status: string };
+        Insert: { request_id: string; program_id: string; recipient_profile_id: string; actor_profile_id: string; status: string };
+        Update: { status?: string; sent_at?: string | null };
+        Relationships: [];
+      };
       subscription_payment_method_updates: {
         Row: { subscription_id: string; operation_id: string; actor_profile_id: string; checkout_session_id: string | null; status: string; lease_until: string | null; requested_at: string; completed_at: string | null };
         Insert: { subscription_id: string; actor_profile_id: string };
@@ -792,6 +798,7 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      claim_enrollment_completion_reminder: { Args: { p_request_id: string; p_recipient_id: string; p_actor_id: string }; Returns: string | null };
       begin_subscription_payment_method_update: { Args: { p_subscription_id: string; p_actor_id: string }; Returns: string | null };
       claim_subscription_payment_method_update: { Args: { p_subscription_id: string; p_operation_id: string; p_session_id: string }; Returns: boolean };
       claim_invoice_payment_reminder: {

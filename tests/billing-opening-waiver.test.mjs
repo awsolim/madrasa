@@ -1,8 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthlyCheckoutPlan } from '../src/lib/stripe/billing-anchor.ts';
+import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems } from '../src/lib/stripe/billing-anchor.ts';
 
 const program={id:'6cb4630d-5d08-4f36-9b5b-35b59e8e8620',monthly_billing_anchor:'first_of_month',schedule_timezone:'America/Resolute'};
+test('first five local days collect full tuition and the sixth starts proration', () => {
+  for (const [date, full, prorate] of [
+    ['2026-12-01T06:00:00Z', false, false],
+    ['2026-12-02T06:00:00Z', true, false],
+    ['2026-12-06T05:59:59Z', true, false],
+    ['2026-12-06T06:00:00Z', false, true],
+  ]) {
+    for (const id of [program.id, 'weekend-school']) {
+      const plan = monthlyCheckoutPlan({ ...program, id }, new Date(date));
+      assert.equal(Boolean(plan.chargeFullOpeningPeriod), full);
+      assert.equal(plan.prorateOpeningPeriod, prorate);
+      assert.equal(plan.waiveOpeningPeriod, false);
+      assert.equal(plan.firstRecurringChargeAt, Date.parse('2027-01-01T15:00:00Z') / 1000);
+      const timing = monthlyCheckoutTiming(plan);
+      assert.equal(Boolean(timing.trial_end), full);
+      assert.equal(monthlyOpeningLineItems(plan, 'prod_test', 12500).length, full ? 1 : 0);
+      if (full) assert.equal(timing.billing_cycle_anchor, undefined, 'trial and anchor must never be combined');
+    }
+  }
+});
+test('anniversary billing never receives a full opening supplement or trial', () => {
+  const plan = monthlyCheckoutPlan({ ...program, monthly_billing_anchor: 'signup_date' }, new Date('2026-12-02T18:00:00Z'));
+  assert.deepEqual(monthlyCheckoutTiming(plan), {});
+  assert.deepEqual(monthlyOpeningLineItems(plan, 'prod_test', 10000), []);
+});
 for(const date of ['2026-11-01T18:00:00Z','2026-11-27T18:00:00Z','2026-12-01T05:59:59Z']) {
   test(`November Al Tarteel waiver applies at ${date}`,()=>{
     const plan=monthlyCheckoutPlan(program,new Date(date));

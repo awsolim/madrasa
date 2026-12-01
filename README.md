@@ -56,13 +56,20 @@ require separate reconciliation. Today's waiver or pause does not retrospectivel
 clear earlier months without dated supporting records. A refund does not by
 itself create a new balance owing. This screen is not an audit of unbilled fees.
 
-For new monthly checkouts in any first-of-month class, the first is a full
-month, the 2nd–25th inclusive is prorated, and the 26th onward has no opening-month
+For new monthly checkouts in any first-of-month class, the 1st–5th inclusive pay a full
+month, the 6th–25th inclusive is prorated, and the 26th onward has no opening-month
 charge; the first full payment is on the next first at 9 am in the class timezone.
 The dated Al Tarteel November 2026 waiver remains in effect. This changes no
 existing subscription or annual plan. A Stripe checkout already open retains
 its quoted terms; start a fresh checkout to use the current date's policy.
 No migration is required for the cutoff or payment-check screen.
+On the 2nd–5th, Checkout collects a one-time full opening-month item and uses
+`trial_end` only to defer the recurring item until the next first. This is paid
+tuition, not a waiver. Billing checks require the positive opening invoice item
+and preserve its tuition dates. Fixed-duration schedules retain that start date.
+The isolated Stripe contract check is
+`node --env-file=.env.test.local scripts/test-calendar-opening.mjs`;
+it rejects live keys and removes its disposable sandbox records.
 
 Existing off-cycle subscriptions are audited with
 `node --env-file=.env.local scripts/audit-monthly-calendar.mjs --summary`.

@@ -48,7 +48,8 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
     firstChargeAt: Number.isFinite(firstCharge) ? firstCharge : subscription.billing_cycle_anchor > now ? subscription.billing_cycle_anchor : null,
     startedAt: subscription.start_date,
     endedAt: subscription.ended_at,
-    freeUntil: subscription.metadata.opening_period_waived === "true" && Number.isFinite(firstCharge) ? firstCharge : subscription.trial_end,
+    freeUntil: subscription.metadata.opening_period_full === "true" ? null
+      : subscription.metadata.opening_period_waived === "true" && Number.isFinite(firstCharge) ? firstCharge : subscription.trial_end,
   };
   const completeHistory = complete && completeLines && subscription.items.data.length === 1 && !subscription.items.has_more;
   return month ? checkSubscriptionBillingMonth(evidence, invoices, completeHistory, now, month.value, month.timeZone)

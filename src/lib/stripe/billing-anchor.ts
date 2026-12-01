@@ -33,13 +33,16 @@ export type MonthlyCheckoutPlan = {
   prorateOpeningPeriod: boolean;
   waiveOpeningPeriod: boolean;
   firstRecurringChargeAt: number | undefined;
+  chargeFullOpeningPeriod?: boolean;
+  openingPeriodStart?: number;
   waiverReason?: "november_2026" | "late_month";
 };
 
 /**
  * Calendar-month policy for first-of-month programs:
  * - the 1st charges normally through the recurring item;
- * - later signups normally pay for the remaining portion of that month;
+ * - the 2nd–5th charge one full opening month, then renew on the next 1st;
+ * - the 6th–25th pay for the remaining portion of that month;
  * - registrations after the 25th waive the opening period;
  * - the full approved monthly price then renews on the next 1st.
  */
@@ -66,10 +69,42 @@ export function monthlyCheckoutPlan(
   }
   return {
     billingAnchor: nextFirst,
-    prorateOpeningPeriod: !waiveOpeningPeriod,
+    prorateOpeningPeriod: !waiveOpeningPeriod && current.day > 5,
+    chargeFullOpeningPeriod: !waiveOpeningPeriod && current.day <= 5,
+    openingPeriodStart: Math.floor(now.getTime() / 1000),
     waiveOpeningPeriod,
     firstRecurringChargeAt: nextFirst,
     ...(waiveOpeningPeriod ? { waiverReason: novemberException ? "november_2026" as const : "late_month" as const } : {}),
+  };
+}
+
+/** Checkout forbids one-time items with an anchor + proration_behavior=none.
+ * A paid opening item plus trial_end defers only the recurring item to the 1st.
+ * This is not a tuition waiver: the full opening month is collected at checkout.
+ */
+export function monthlyCheckoutTiming(plan: MonthlyCheckoutPlan | null) {
+  if (plan?.chargeFullOpeningPeriod) return { trial_end: plan.billingAnchor! };
+  return plan?.billingAnchor ? {
+    billing_cycle_anchor: plan.billingAnchor,
+    proration_behavior: plan.waiveOpeningPeriod ? "none" as const : "create_prorations" as const,
+  } : {};
+}
+
+export function monthlyOpeningLineItems(plan: MonthlyCheckoutPlan | null, productId: string, amountCents: number) {
+  return plan?.chargeFullOpeningPeriod ? [{
+    price_data: { currency: "cad", product: productId, unit_amount: amountCents },
+    quantity: 1,
+  }] : [];
+}
+
+export function monthlyOpeningMetadata(plan: MonthlyCheckoutPlan | null, amountCents: number): Record<string, string> {
+  if (!plan?.chargeFullOpeningPeriod) return {};
+  return {
+    opening_period_full: "true",
+    opening_period_start: String(plan.openingPeriodStart),
+    opening_period_end: String(plan.billingAnchor),
+    opening_period_amount_cents: String(amountCents),
+    first_charge_at: new Date(plan.billingAnchor! * 1000).toISOString(),
   };
 }
 

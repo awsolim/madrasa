@@ -4,7 +4,7 @@ import { ensurePaymentTermsForRequest, markPaymentTermsCheckoutStarted } from "@
 import { toProgramStatusFields } from "@/lib/programs/status";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
-import { monthlyCheckoutPlan } from "@/lib/stripe/billing-anchor";
+import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from "@/lib/stripe/billing-anchor";
 
 export const runtime = "nodejs";
 
@@ -156,6 +156,7 @@ export async function POST(request: Request) {
     const monthlyPlan = isRecurringMonthly
       ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: program.monthly_billing_anchor === "first_of_month" ? "first_of_month" : paymentTerms.monthly_billing_anchor, schedule_timezone: program.schedule_timezone })
       : null;
+    Object.assign(checkoutMetadata, monthlyOpeningMetadata(monthlyPlan, approvedAmount));
     if (monthlyPlan?.waiveOpeningPeriod) {
       Object.assign(checkoutMetadata, {
         opening_period_waived: "true",
@@ -172,17 +173,17 @@ export async function POST(request: Request) {
           payment_method_collection: "always" as const,
           custom_text: { submit: { message: `No payment today. Your first monthly payment is on ${new Date(monthlyPlan.billingAnchor! * 1000).toLocaleDateString("en-CA", { timeZone: program.schedule_timezone || "UTC", month: "long", day: "numeric", year: "numeric" })}, then on the first of each month.` } },
         } : {}),
-        line_items: [{ price: dynamicPrice.id, quantity: 1 }],
+        ...(monthlyPlan?.chargeFullOpeningPeriod ? {
+          custom_text: { submit: { message: "The full opening month's tuition is due today. Monthly payments then renew on the first of each month." } },
+        } : {}),
+        line_items: [{ price: dynamicPrice.id, quantity: 1 }, ...monthlyOpeningLineItems(monthlyPlan, productId, approvedAmount)],
         customer_email: profile?.email ?? user.email ?? undefined,
         client_reference_id: enrollmentRequest.id,
         success_url: `${origin}${returnPath}?result=success&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${origin}${returnPath}?result=cancelled`,
         ...(isRecurring ? { subscription_data: {
           metadata: checkoutMetadata,
-          ...(monthlyPlan?.billingAnchor ? {
-            billing_cycle_anchor: monthlyPlan.billingAnchor,
-            proration_behavior: monthlyPlan.waiveOpeningPeriod ? "none" as const : "create_prorations" as const,
-          } : {}),
+          ...monthlyCheckoutTiming(monthlyPlan),
         } } : {}),
         metadata: checkoutMetadata,
       },

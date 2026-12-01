@@ -515,7 +515,7 @@ function PaymentReminderConfirmModal({ programTitle, rows, remindedToday, busy, 
   const recipients = rows.map((row) => ({
     requestId: row.request.id,
     student: row.student?.full_name || "Student",
-    emails: Array.from(new Set([row.parent?.email, row.student?.email].filter((email): email is string => Boolean(email?.trim())).map((email) => email.trim().toLowerCase()))),
+    emails: [row.request.parent_profile_id ? row.parent?.email : row.student?.email].filter((email): email is string => Boolean(email?.trim())).map(email=>email.trim().toLowerCase()),
   }));
   const sendable = recipients.filter((recipient) => !remindedToday.has(recipient.requestId) && recipient.emails.length > 0);
 

@@ -1,10 +1,9 @@
-import { getTenantAppUrl } from "@/lib/email/resend";
-import { sendProfileNotificationEmails } from "@/lib/email/notifications";
-import { recordFinanceAuditEvent } from "@/lib/finance/audit";
+import { previewEnrollmentReminders, sendEnrollmentReminder } from "@/lib/finance/enrollment-reminder";
 import { logServerError } from "@/lib/monitoring/log-error";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 type ReminderBody = { requestId?: string; message?: string };
 
@@ -70,42 +69,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       return Response.json({ error: "This application is no longer waiting for payment." }, { status: 409 });
     }
 
-    const { data: mosque } = await supabase.from("mosques").select("slug").eq("id", program.mosque_id).maybeSingle();
-    if (!mosque) return Response.json({ error: "Masjid not found." }, { status: 404 });
-    const portalPath = "/portal/classes?tab=applications";
-    const today = new Date().toISOString().slice(0, 10);
+    const entries = await previewEnrollmentReminders(supabase, program, eligible.map(application => application.id), customMessage);
     let sent = 0;
-    let skipped = 0;
+    let skipped = eligible.length - entries.length;
     let failed = 0;
     const deliveryReasons = new Set<string>();
-
-    for (const application of eligible) {
-      const delivery = await sendProfileNotificationEmails(
-        supabase,
-        [application.parent_profile_id, application.student_profile_id],
-        {
-          eventKey: `application-payment-reminder:${application.id}:${today}`,
-          subject: `Payment reminder: ${program.title}`,
-          title: "Complete Your Registration",
-          message: customMessage || `Your application to ${program.title} has been approved and is waiting for payment. Complete payment in Madrasa to finish registration and activate enrollment.`,
-          action: { label: "Complete Payment", href: getTenantAppUrl(mosque.slug, portalPath) },
-        },
-      );
-      sent += delivery.sent;
-      skipped += delivery.skipped;
-      failed += delivery.failed;
-      delivery.reasons.forEach((reason) => deliveryReasons.add(reason));
-      await recordFinanceAuditEvent(supabase, {
-        programId,
-        studentProfileId: application.student_profile_id,
-        actorProfileId: user.id,
-        eventType: "application_payment_reminder_sent",
-        summary: delivery.sent > 0
-          ? "A registration payment reminder was sent by email."
-          : "A registration payment reminder was attempted, but no new email was sent.",
-        metadata: { enrollmentRequestId: application.id, sent: delivery.sent, skipped: delivery.skipped, failed: delivery.failed, reasons: delivery.reasons },
-      });
-    }
+    let cursor = 0;
+    const deadline = Date.now()+35_000;
+    await Promise.all(Array.from({length:Math.min(4,entries.length)},async()=>{while(cursor<entries.length){
+      const entry=entries[cursor++];
+      if(Date.now()>=deadline){skipped++;deliveryReasons.add("Some reminders were skipped because the request took too long.");continue;}
+      const result = await sendEnrollmentReminder(supabase, program, entry.preview, user.id, entry.preview.fingerprint);
+      if (result.startsWith("sent")) sent++;
+      else if (result === "failed") { failed++; deliveryReasons.add("Delivery was not confirmed. Check delivery history before retrying."); }
+      else { skipped++; if (entry.preview.unavailableReason) deliveryReasons.add(entry.preview.unavailableReason); }
+    }}));
 
     return Response.json({ ok: true, applications: eligible.length, sent, skipped, failed, reasons: Array.from(deliveryReasons), requestIds: eligible.map((application) => application.id) });
   } catch (error) {

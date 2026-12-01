@@ -58,11 +58,12 @@ async function ensureFixedDurationSchedule(
     price: typeof item.price === "string" ? item.price : item.price.id,
     quantity: item.quantity ?? 1,
   }));
-  // A first-of-month anchor creates a short prorated opening period. Count that
-  // as the first billing month, then end after the remaining full periods.
-  const hasProratedOpeningPeriod = terms.monthly_billing_anchor === "first_of_month"
+  // The opening calendar month counts once, whether charged in full, prorated,
+  // or waived. End after the remaining full months and preserve a paid opening
+  // item's deferred recurring start when rebuilding the schedule.
+  const hasOpeningPeriod = terms.monthly_billing_anchor === "first_of_month"
     && subscription.billing_cycle_anchor > subscription.start_date + 60;
-  const alignedEndDate = hasProratedOpeningPeriod
+  const alignedEndDate = hasOpeningPeriod
     ? monthlyBillingEndDate(subscription.billing_cycle_anchor, terms.billing_months - 1, terms.monthly_billing_timezone)
     : null;
 
@@ -74,6 +75,7 @@ async function ensureFixedDurationSchedule(
         {
           start_date: phase?.start_date ?? "now",
           items,
+          ...(phase?.trial_end ? { trial_end: phase.trial_end } : {}),
           ...(alignedEndDate ? { end_date: alignedEndDate } : { duration: { interval: "month" as const, interval_count: terms.billing_months } }),
           metadata: {
             payment_terms_id: terms.id,

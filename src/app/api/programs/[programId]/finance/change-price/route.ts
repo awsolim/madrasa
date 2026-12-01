@@ -1,7 +1,7 @@
 import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { getCheckoutOrigin, getPortalReturnPath } from "@/lib/stripe/checkout-url";
 import { isActiveStripeSubscriptionStatus } from "@/lib/stripe/subscriptions";
-import { monthlyBillingAnchor } from "@/lib/stripe/billing-anchor";
+import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from "@/lib/stripe/billing-anchor";
 import { requireProgramFinanceAccess } from "@/lib/finance/auth";
 import { recordFinanceAuditEvent } from "@/lib/finance/audit";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
@@ -238,16 +238,26 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       billing_end_behavior: terms.billing_end_behavior,
       stripe_price_id: dynamicPrice.id,
     };
-    const billingAnchor = billingMode === "monthly" ? monthlyBillingAnchor(program) : undefined;
+    const monthlyPlan = billingMode === "monthly" ? monthlyCheckoutPlan(program) : null;
+    Object.assign(checkoutMetadata, monthlyOpeningMetadata(monthlyPlan, amountCents));
+    if (monthlyPlan?.waiveOpeningPeriod) Object.assign(checkoutMetadata, {
+      opening_period_waived: "true",
+      first_charge_at: new Date(monthlyPlan.billingAnchor! * 1000).toISOString(),
+    });
 
     const session = await stripe.checkout.sessions.create(
       {
         mode: isRecurring ? "subscription" : "payment",
-        line_items: [{ price: dynamicPrice.id, quantity: 1 }],
+        line_items: [{ price: dynamicPrice.id, quantity: 1 }, ...monthlyOpeningLineItems(monthlyPlan, program.stripe_product_id!, amountCents)],
+        ...(monthlyPlan?.waiveOpeningPeriod ? { payment_method_collection: "always" as const,
+          custom_text: { submit: { message: "No payment today. Monthly tuition begins on the next first of the month." } },
+        } : monthlyPlan?.chargeFullOpeningPeriod ? {
+          custom_text: { submit: { message: "The full opening month's tuition is due today. Monthly payments then renew on the first of each month." } },
+        } : {}),
         customer_email: parent?.email ?? student?.email ?? undefined,
         success_url: `${origin}${returnPath}?payment=success&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${origin}${returnPath}?payment=cancelled`,
-        ...(isRecurring ? { subscription_data: { metadata: checkoutMetadata, ...(billingAnchor ? { billing_cycle_anchor: billingAnchor, proration_behavior: "create_prorations" as const } : {}) } } : {}),
+        ...(isRecurring ? { subscription_data: { metadata: checkoutMetadata, ...monthlyCheckoutTiming(monthlyPlan) } } : {}),
         metadata: checkoutMetadata,
       },
       stripeRequestOptions,

@@ -114,3 +114,7 @@ test('dropdown offers class months and switching does not display another monthâ
   assert.match(html, /animate-spin/);
   assert.doesNotMatch(html, /\$35\.00 unpaid/);
 });
+test('finance reminder action remains available when the only actionable recipients await enrollment',()=>{
+ const html=render({filter:'attention',checks:{paid:checks.paid},applicants:[{request:{id:'approved'},student:{full_name:'Accepted Student'},parent:{full_name:'Parent'}}]});
+ assert.match(html,/Send payment reminders/);assert.match(html,/Awaiting enrollment/);assert.doesNotMatch(html,/\$35\.00 unpaid/);
+});

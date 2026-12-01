@@ -862,7 +862,7 @@ export function TeacherProgramSettingsData({ slug, programId, returnHref }: { sl
                   <option value="signup_date">Each family’s signup date</option>
                   <option value="first_of_month">First of every month</option>
                 </select>
-                <p className="mt-1 text-xs text-[#6B747B]">{billingPolicyLocked ? "Locked because recurring billing has begun. This protects existing families from an accidental billing-date change." : "Choose the program policy before recurring billing begins. First-of-month billing prorates the initial payment."}</p>
+                <p className="mt-1 text-xs text-[#6B747B]">{billingPolicyLocked ? "Locked because recurring billing has begun. This protects existing families from an accidental billing-date change." : "Choose the program policy before recurring billing begins. First-of-month billing: full opening month on days 1–5, prorated on days 6–25, and no opening-month charge after the 25th."}</p>
               </label>
             ) : null}
             {builderStatus.paymentKind === "tareeqah" ? (
@@ -4439,7 +4439,7 @@ export function TeacherProgramCreateData({ slug }: { slug: string }) {
                   <option value="signup_date">Each family’s signup date</option>
                   <option value="first_of_month">First of every month</option>
                 </select>
-                <p className="mt-1 text-xs text-[#6B747B]">For first-of-month billing, the first payment is prorated. Existing subscriptions keep their current dates.</p>
+                <p className="mt-1 text-xs text-[#6B747B]">First-of-month billing: days 1–5 pay in full, days 6–25 are prorated, and after the 25th payments begin next month. Existing subscriptions keep their current dates.</p>
               </label>
             ) : null}
             {builderStatus.paymentKind === "tareeqah" ? (

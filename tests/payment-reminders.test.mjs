@@ -80,6 +80,7 @@ function route({ permitted = true, user = true, entries = [], failPreview = fals
     if (name.endsWith('/supabase/service')) return { createSupabaseServiceClient: () => db };
     if (name.endsWith('/finance/billing-month')) return month;
     if (name.endsWith('/finance/payment-standing')) return { previewStudentReminders: async () => { calls.push('preview'); if (failPreview) throw Error('Stripe unavailable'); return entries; } };
+    if (name.endsWith('/finance/enrollment-reminder')) return { previewEnrollmentReminders: async () => { calls.push('enrollment-preview'); return entries; }, sendEnrollmentReminder: async () => { calls.push('enrollment-send'); return 'sent'; } };
     if (name.endsWith('/finance/deliver-payment-reminder')) return { deliverPaymentReminder: async () => { calls.push('send'); return 'sent'; } };
     if (name.endsWith('/email/resend') || name.endsWith('/finance/audit') || name.endsWith('/stripe/server')) return {};
     throw Error(name);
@@ -115,4 +116,11 @@ test('invalid actions, unbounded batches and unpreviewed sends are rejected', as
   for (const invalid of [{ ...body, action: 'send' }, { ...body, studentIds: Array(21).fill(body.studentIds[0]) }, { ...body, action: 'delete' }, { ...body, month: '2026-13' }]) {
     const h = route(); assert.equal((await h.run(invalid)).status, 400); assert.deepEqual(h.calls, []);
   }
+});
+test('awaiting-enrollment-only batches preview and send without treating applicants as unpaid invoices',async()=>{
+  const entries=[{preview:{kind:'enrollment',invoiceId:'enrollment:request',requestId:body.studentIds[0],studentId:'child',fingerprint:'approved'},url:''}];
+  const h=route({entries});const payload={action:'preview',studentIds:[],requestIds:body.studentIds};
+  assert.equal((await h.run(payload)).status,200);assert.deepEqual(h.calls,['enrollment-preview']);
+  const response=await h.run({...payload,action:'send',confirmed:[{invoiceId:'enrollment:request',fingerprint:'approved'}]});
+  assert.equal((await response.json()).sent,1);assert.deepEqual(h.calls,['enrollment-preview','enrollment-preview','enrollment-send']);
 });

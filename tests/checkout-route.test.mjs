@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { monthlyCheckoutPlan } from '../src/lib/stripe/billing-anchor.ts';
+import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from '../src/lib/stripe/billing-anchor.ts';
 
 const code = ts.transpileModule(await readFile(new URL('../src/app/api/stripe/checkout/route.ts',import.meta.url),'utf8'),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
@@ -28,7 +28,7 @@ function checkout(options={}) {
     if(name.endsWith('/programs/status')) return {toProgramStatusFields:p=>({publicationStatus:p.publication_status,lifecycleStatus:p.lifecycle_status})};
     if(name.endsWith('/supabase/service')) return {createSupabaseServiceClient:()=>db};
     if(name.endsWith('/monitoring/log-error')) return {logServerError:async(_db,value)=>calls.logs.push(value)};
-    if(name.endsWith('/stripe/billing-anchor')) return {monthlyCheckoutPlan:program=>monthlyCheckoutPlan(program,options.now??new Date('2026-11-27T18:00:00Z'))};
+    if(name.endsWith('/stripe/billing-anchor')) return {monthlyCheckoutTiming,monthlyOpeningLineItems,monthlyOpeningMetadata,monthlyCheckoutPlan:program=>monthlyCheckoutPlan(program,options.now??new Date('2026-11-27T18:00:00Z'))};
     throw Error('Unexpected dependency '+name);
   }});
   return {calls,run:()=>exports.POST(new Request('https://demo.madrasa.ca/api/stripe/checkout',{method:'POST',headers:options.guest?{}:{authorization:'Bearer synthetic','content-type':'application/json'},body:JSON.stringify({enrollmentRequestId:'request'})}))};
@@ -111,6 +111,23 @@ test('December Al Tarteel checkout resumes normal payment immediately without ca
   assert.equal(calls.sessions[0].custom_text,undefined);
 });
 for (const id of ['6cb4630d-5d08-4f36-9b5b-35b59e8e8620', 'c7ab396e-f365-4d73-bdf8-b9da59600240']) {
+  test(`early-month checkout for ${id} collects exactly one full opening charge and renews on the first`, async () => {
+    for (const day of ['02', '05']) {
+      const { calls, run } = checkout({ now: new Date(`2026-12-${day}T18:00:00Z`), program: { id, monthly_billing_anchor: 'first_of_month', schedule_timezone: 'America/Resolute' }, terms: { amount_cents: 12500 } });
+      assert.equal((await run()).status, 200);
+      const session = calls.sessions[0];
+      assert.equal(session.line_items.length, 2);
+      assert.equal(session.line_items[1].price_data.unit_amount, 12500);
+      assert.equal(session.line_items[1].price_data.recurring, undefined);
+      assert.equal(session.subscription_data.trial_end, Date.parse('2027-01-01T15:00:00Z') / 1000);
+      assert.equal(session.subscription_data.billing_cycle_anchor, undefined);
+      assert.equal(session.subscription_data.proration_behavior, undefined);
+      assert.equal(session.metadata.opening_period_full, 'true');
+      assert.equal(session.metadata.opening_period_waived, undefined);
+      assert.match(session.custom_text.submit.message, /full opening month/);
+      assert.equal(calls.saved[0].amount_cents, 12500);
+    }
+  });
   test(`late-month checkout for ${id} saves a card, defers payment and keeps approved price`, async () => {
     const { calls, run } = checkout({ now: new Date('2027-01-26T18:00:00Z'), program: { id, schedule_timezone: 'America/Resolute' }, terms: { monthly_billing_anchor: 'first_of_month', amount_cents: 12500 } });
     assert.equal((await run()).status, 200);

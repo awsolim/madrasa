@@ -1,6 +1,7 @@
 // Shared, non-sensitive preview contract. Never accept recipients, amounts or
 // payment URLs from the browser when sending a reminder.
 export type PaymentReminder = {
+  kind?: "invoice" | "enrollment"; requestId?: string;
   invoiceId: string; studentId: string; studentName: string;
   recipientId: string | null; recipientName: string; email: string | null;
   amountCents: number; currency: string; periodStart: string; periodEnd: string; dueAt: string;

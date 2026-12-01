@@ -6,6 +6,7 @@ import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { escapeHtml, renderEmailShell, sendEmail, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText } from "@/lib/email/resend";
 import { recordFinanceAuditEvent } from "@/lib/finance/audit";
 import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
+import { previewEnrollmentReminders, sendEnrollmentReminder } from "@/lib/finance/enrollment-reminder";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -22,7 +23,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const access = await requireProgramFinanceAccess(db, programId, user.id);
     if (!access.ok) return reply({ error: access.error }, access.status);
     const body = await request.json();
-    if (!body || !["preview", "send"].includes(body.action) || !Array.isArray(body.studentIds) || !body.studentIds.length || body.studentIds.length > 20 || body.studentIds.some((id: unknown) => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) || (body.month !== undefined && !validBillingMonth(body.month))) return reply({ error: "Choose up to 20 students and a valid billing month." }, 400);
+    const requestIds = body?.requestIds ?? [];
+    if (!body || !["preview", "send"].includes(body.action) || !Array.isArray(body.studentIds) || !Array.isArray(requestIds) || body.studentIds.length + requestIds.length < 1 || body.studentIds.length + requestIds.length > 20 || [...body.studentIds,...requestIds].some((id: unknown) => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) || (body.month !== undefined && !validBillingMonth(body.month))) return reply({ error: "Choose up to 20 students/applications and a valid billing month." }, 400);
     if (body.action === "send" && (!Array.isArray(body.confirmed) || body.confirmed.length > 40 || body.confirmed.some((v: { invoiceId?: unknown; fingerprint?: unknown }) => !v || typeof v.invoiceId !== "string" || typeof v.fingerprint !== "string"))) return reply({ error: "Review the reminders before sending." }, 400);
     const programResult = await db.from("programs").select("id, title, mosque_id, schedule_timezone").eq("id", programId).single();
     if (programResult.error) throw new Error("Class unavailable.");
@@ -33,6 +35,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const warnings: string[] = [];
     let cursor = 0;
     const deadline = Date.now() + 30_000;
+    if (requestIds.length) {
+      if (body.month && body.month !== billingMonth(Date.now(),program.schedule_timezone || "UTC")) return reply({error:"Enrollment reminders are available for the current month only."},400);
+      try { entries.push(...await previewEnrollmentReminders(db,program,requestIds,undefined,deadline)); }
+      catch(error){warnings.push(error instanceof Error?error.message:"Enrollment reminders could not be checked.");}
+    }
     await Promise.all(Array.from({ length: Math.min(4, studentIds.length) }, async () => {
       while (cursor < studentIds.length) {
         const student = studentIds[cursor++];
@@ -57,6 +64,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       const entry = queue[sendCursor++];
       const p = entry.preview;
       if (Date.now() > deadline + 15_000) { results.push("skipped"); outcomes.push({ invoiceId: p.invoiceId, status: "skipped" }); warnings.push("Some reminders were skipped because the request took too long."); continue; }
+      if (p.kind === "enrollment") {
+        const result=await sendEnrollmentReminder(db,program,p,user.id,confirmed.get(p.invoiceId)!);
+        results.push(result);outcomes.push({invoiceId:p.invoiceId,status:result});continue;
+      }
       const result = await deliverPaymentReminder(p, confirmed.get(p.invoiceId)!, {
         claim: async () => {
           const claim = await db.rpc("claim_invoice_payment_reminder", { p_program_id: programId, p_invoice_id: p.invoiceId, p_student_id: p.studentId, p_recipient_id: p.recipientId!, p_actor_id: user.id });

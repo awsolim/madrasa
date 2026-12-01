@@ -85,6 +85,14 @@ test('deferred enrollment names the first payment without claiming money was rec
   assert.doesNotMatch(fixture.emails[0].message,/Payment received/);
 });
 
+test('paid opening month activates enrollment and reports money received despite deferred recurring item', async () => {
+  const fixture = webhook({ notifications: true, amountTotal: 10000, trialEnd: Date.parse('2027-01-01T15:00:00Z') / 1000 });
+  assert.equal((await fixture.run()).status, 200);
+  assert.equal(fixture.completed.length, 1);
+  assert.match(fixture.emails[0].message, /\$100\.00 paid at enrollment/);
+  assert.doesNotMatch(fixture.emails[0].message, /No payment collected/);
+});
+
 test('only later positive invoices generate payment-received alerts',()=>{
   assert.equal(enrollmentNotice.shouldNotifyRecurringPayment(10000,'subscription_create'),false);
   assert.equal(enrollmentNotice.shouldNotifyRecurringPayment(0,'subscription_cycle'),false);
