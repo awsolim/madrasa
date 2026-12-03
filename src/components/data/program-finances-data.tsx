@@ -28,6 +28,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
 import { formatCurrencyAmount } from "@/lib/programs/display";
+import { previousNavigationOrigin } from "@/lib/navigation-origin";
 
 type Program = Database["public"]["Tables"]["programs"]["Row"];
 
@@ -120,6 +121,7 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
   const [actionTarget, setActionTarget] = useState<{ row: FinanceEnrollmentRow; action: FinanceAction } | null>(null);
   const [detailsTarget, setDetailsTarget] = useState<FinanceEnrollmentRow | null>(null);
   const [detailsBillingCheck, setDetailsBillingCheck] = useState<BillingCheck | undefined>();
+  const openedStudentLink = useRef<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<FinanceEnrollmentRow | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
@@ -136,10 +138,16 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
 
   useEffect(() => {
     const studentId = searchParams.get("studentId");
-    if (!studentId || detailsTarget || !rows.length) return;
+    if (!studentId) { openedStudentLink.current = null; return; }
+    if (openedStudentLink.current === studentId || detailsTarget || !rows.length) return;
     const row = rows.find((item) => item.enrollment.student_profile_id === studentId);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (row) setDetailsTarget(row);
+    if (row) {
+      // Consume this deep link once. Closing must not reopen the drawer while
+      // Next is still committing the query removal or history navigation.
+      openedStudentLink.current = studentId;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDetailsTarget(row);
+    }
   }, [detailsTarget, rows, searchParams]);
 
   // One RPC call instead of mosque+profile -> program -> [membership+director-assignment
@@ -319,6 +327,10 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
           onClose={() => {
             setDetailsTarget(null);
             setDetailsBillingCheck(undefined);
+            if (searchParams.has("studentId") && previousNavigationOrigin(pathname, getCachedSessionSnapshot()?.user.id ?? "guest")) {
+              router.back();
+              return;
+            }
             if (searchParams.get("from") === "students") {
               router.replace(`${pathname.replace(/\/finances$/, "")}/students`, { scroll: false });
               return;

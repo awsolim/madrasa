@@ -30,6 +30,13 @@ export function navigationEntryState(href: string, currentPath: string, viewer: 
   return origin ? { [stateKey]: origin } : null;
 }
 
+export function navigationReplacementState() {
+  const origin = window.history.state?.[stateKey];
+  // Pass only our metadata. Copying Next's __NA/_N markers makes its patched
+  // History API skip updating usePathname/useSearchParams for the new URL.
+  return origin ? { [stateKey]: origin } : null;
+}
+
 // Next-managed transitions cannot accept custom state. Hand the origin to the
 // destination's workspace provider, then bind it to that new history entry.
 export function rememberNavigationOrigin(href: string, currentPath: string, viewer: string) {

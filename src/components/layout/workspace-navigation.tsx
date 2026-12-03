@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { browserHref, workspacePath, workspaceRoute, type WorkspaceSection } from "@/lib/navigation-paths";
-import { attachPendingNavigationOrigin, navigationEntryState, rememberNavigationOrigin } from "@/lib/navigation-origin";
+import { attachPendingNavigationOrigin, navigationEntryState, navigationReplacementState, rememberNavigationOrigin } from "@/lib/navigation-origin";
 import { getCachedSessionSnapshot } from "@/lib/client-cache";
 
 const locationEvent = "tareeqah:workspace-location";
@@ -50,7 +50,7 @@ export function WorkspaceNavigationProvider({ slug, section, children }: {
     }
     if (process.env.NEXT_PUBLIC_NAVIGATION_QA === "1") window.dispatchEvent(new CustomEvent("tareeqah:navigation-start", { detail: workspacePath(target.pathname, slug) }));
     // Update the actual screen and its selected tab in the same synchronous commit.
-    if (replace) window.history.replaceState(window.history.state, "", destination);
+    if (replace) window.history.replaceState(navigationReplacementState(), "", destination);
     else window.history.pushState(navigationEntryState(value, pathname, getCachedSessionSnapshot()?.user.id ?? "guest"), "", destination);
     window.dispatchEvent(new Event(locationEvent));
     if (samePage) window.dispatchEvent(new Event("tareeqah:workspace-reselect"));
