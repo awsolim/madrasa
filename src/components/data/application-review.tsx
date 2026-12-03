@@ -1,5 +1,6 @@
 "use client";
 import { loadCachedSession } from "@/lib/client-cache";
+import { CycleAdjustmentDialog } from "@/components/data/cycle-adjustment-dialog";
 import { loadPrivateSnapshot, operationalSnapshotKey } from "@/lib/query-cache";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 
@@ -369,6 +370,17 @@ function ApplicationDetailsDrawer({
   const [studentEvents, setStudentEvents] = useState<StudentActivity[] | null>(null);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
+  const [adjustmentOpen, setAdjustmentOpen] = useState(false);
+  const [canAdjustPayment, setCanAdjustPayment] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void loadCachedSession().then(async session => {
+      if (!session) return;
+      const result = await createSupabaseBrowserClient().rpc("can_manage_program_finances", { check_program_id: program.id, check_profile_id: session.user.id });
+      if (active && !result.error) setCanAdjustPayment(Boolean(result.data));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [program.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -396,7 +408,7 @@ function ApplicationDetailsDrawer({
   })), ...(status === "completed_enrolled" ? [{ id: "manage_enrollment", label: "Manage student enrollment" } satisfies StudentRecordAction] : [])];
 
   const containerRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(containerRef, true, onClose);
+  useModalFocusTrap(containerRef, !adjustmentOpen, onClose);
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end bg-[#26323A]/35 backdrop-blur-sm">
       <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="relative flex h-full w-full max-w-md flex-col overflow-hidden bg-white text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.22)] outline-none">
@@ -569,6 +581,7 @@ function ApplicationDetailsDrawer({
               )}
             </section>
           </div> : <div className="divide-y divide-[#E7ECEF]">
+            {canAdjustPayment && status === "approved_confirmation_required" && row.request.payment_type === "monthly" && !row.request.payment_bypassed ? <button type="button" onClick={() => setAdjustmentOpen(true)} className="press-feedback flex min-h-14 w-full items-center justify-between rounded-md px-2 text-left text-sm font-semibold focus-visible:outline-2"><span>Waive opening month only</span><span aria-hidden>›</span></button> : null}
             {canSendPaymentReminder ? (
               <button type="button" disabled={paymentReminderBusy} onClick={() => void onSendPaymentReminder?.()} className="group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left text-[#26323A] transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2] disabled:opacity-60">
                 <span className="text-sm font-semibold">Email payment reminder</span><span aria-hidden="true" className="text-lg text-[#9AA6AC]">{paymentReminderBusy ? "…" : "›"}</span>
@@ -585,6 +598,7 @@ function ApplicationDetailsDrawer({
             )) : !canSendPaymentReminder ? <p className="py-6 text-center text-sm text-[#6B747B]">No actions are available for this application.</p> : null}
           </div>}
         </div>
+        {adjustmentOpen ? <CycleAdjustmentDialog programId={program.id} studentId={row.request.student_profile_id} studentName={row.student?.full_name || "Student"} requestId={row.request.id} timeZone={program.schedule_timezone || "UTC"} onClose={() => setAdjustmentOpen(false)} onSaved={() => { void loadStudentActivity(program.id, row.request.student_profile_id, "application").then(setStudentEvents).catch(() => {}); }} /> : null}
       </div>
     </div>,
     document.body,

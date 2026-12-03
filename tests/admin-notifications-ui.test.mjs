@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import ts from 'typescript';
+import * as jsx from 'react/jsx-runtime';
+import {mergeAdminNotifications} from '../src/lib/notifications/admin.ts';
+const code=ts.transpileModule(await readFile(new URL('../src/components/data/admin-notifications.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const nodes=tree=>!tree||typeof tree!=='object'?[]:Array.isArray(tree)?tree.flatMap(nodes):[tree,...nodes(tree.props?.children)];
+const text=tree=>typeof tree==='string'?tree:Array.isArray(tree)?tree.map(text).join(''):tree?.props?text(tree.props.children):'';
+const item={key:'admin:application:example',kind:'application',programId:'class',requestId:'request',title:'Example Student',classTitle:'Quran class',message:'Application needs review',createdAt:'2026-12-03T02:00:00Z',needsAction:true,destination:'/admin/programs/class/applications?requestId=request',unread:true};
+function harness({active=true,hidden=false,readFails=false}={}){
+  let cursor=0;const state=[],effects=[],calls=[],exports={};let observer;
+  const element={dataset:{notificationKey:item.key}};
+  function Overlay(){};function Link(){};
+  vm.runInNewContext(code,{exports,Date,Intl,Set,Map,document:{visibilityState:hidden?'hidden':'visible'},window:{dispatchEvent(){}},Event:class{},setTimeout:fn=>{fn();return 1;},clearTimeout(){},IntersectionObserver:class{constructor(callback){observer=callback;}observe(){}disconnect(){}},require:name=>{
+    if(name==='react/jsx-runtime')return jsx;
+    if(name==='react')return{useState:initial=>{const i=cursor++;if(!(i in state))state[i]=initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef:initial=>({current:initial instanceof Set?initial:{querySelectorAll:()=>[element]}}),useMemo:fn=>fn(),useCallback:fn=>fn,useEffect:fn=>effects.push(fn)};
+    if(name.endsWith('/application-review'))return{ApplicationReviewOverlay:Overlay};
+    if(name.endsWith('/transition-link'))return{TransitionLink:Link};
+    if(name.endsWith('/workspace-navigation'))return{useWorkspacePathname:()=>active?'/m/demo/admin/masjid':'/m/demo/admin/programs'};
+    if(name.endsWith('/use-notification-counts'))return{useSessionUserId:()=> 'admin',useAdminNotificationCounts:()=>({attentionCount:1})};
+    if(name.endsWith('/use-refresh-on-return'))return{useRefreshOnReturn(){}};
+    if(name.endsWith('/notifications/inbox'))return{markNotificationsSeen:async(user,keys)=>{calls.push([user,keys]);return !readFails;}};
+    if(name.endsWith('/notifications/admin'))return{mergeAdminNotifications};
+    if(name.endsWith('/query-cache'))return{useCachedQuery:()=>({data:{items:[item],hasMore:false,nextCursor:null},refetch:async()=>{}})};
+    if(name.endsWith('/supabase/client'))return{};if(name.endsWith('/utils'))return{cn:(...values)=>values.filter(Boolean).join(' ')};throw Error(name);
+  }});
+  function expand(tree){if(!tree||typeof tree!=='object')return tree;if(Array.isArray(tree))return tree.map(expand);if(typeof tree.type==='function'&&tree.type!==Overlay&&tree.type!==Link)return expand(tree.type(tree.props));return{...tree,props:{...tree.props,children:expand(tree.props?.children)}};}
+  return{calls,Overlay,render(){cursor=0;return expand(exports.AdminNotifications({slug:'demo'}));},runEffects(){effects.splice(0).forEach(fn=>fn());},expose(){observer?.([{target:element,isIntersecting:true,intersectionRatio:1}]);}};
+}
+test('visible items become read without removing pending work; clicking opens the existing admin application review',async()=>{
+  const h=harness();let tree=h.render();assert.match(text(tree),/Needs attention/);assert.match(text(tree),/Example Student/);h.runEffects();h.expose();await new Promise(r=>setImmediate(r));
+  assert.equal(h.calls.length,1);assert.equal(h.calls[0][0],'admin');assert.equal(h.calls[0][1][0],item.key);
+  tree=h.render();assert.match(text(tree),/Application needs review/);
+  nodes(tree).find(n=>n.type==='button'&&text(n).includes('Example Student')).props.onClick();
+  const modal=nodes(h.render()).find(n=>n.type===h.Overlay);assert.equal(modal.props.mode,'admin');assert.equal(modal.props.requestId,'request');
+});
+test('cached inactive tabs and background browser tabs never mark notifications seen',()=>{
+  for(const options of [{active:false},{hidden:true}]){const h=harness(options);h.render();h.runEffects();h.expose();assert.equal(h.calls.length,0);}
+});
+test('failed read persistence retains an unread indicator and offers retry',async()=>{
+  const h=harness({readFails:true});h.render();h.runEffects();h.expose();await new Promise(r=>setImmediate(r));const tree=h.render();assert.match(text(tree),/Couldn’t save read status/);assert.ok(nodes(tree).some(n=>n.props?.['aria-label']==='Unread'));
+});
+test('pagination merging preserves distinct events and replaces duplicate rows',()=>{
+  const merged=mergeAdminNotifications([item],[{...item,unread:false},{...item,key:'second'}]);assert.equal(merged.length,2);assert.equal(merged[0].unread,false);
+});

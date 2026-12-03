@@ -1,7 +1,7 @@
 // Shared, non-sensitive preview contract. Never accept recipients, amounts or
 // payment URLs from the browser when sending a reminder.
 export type PaymentReminder = {
-  kind?: "invoice" | "enrollment"; requestId?: string;
+  kind?: "invoice" | "enrollment"; requestId?: string; enrollmentUrl?: string;
   invoiceId: string; studentId: string; studentName: string;
   recipientId: string | null; recipientName: string; email: string | null;
   amountCents: number; currency: string; periodStart: string; periodEnd: string; dueAt: string;
@@ -10,6 +10,7 @@ export type PaymentReminder = {
   attemptedAt: string | null; sentAt: string | null; nextEligibleAt: string | null;
 };
 export type PaymentStanding = {
+  adjustments?: Array<{ month: string; kind: "waiver" | "external"; status: string }>;
   check: import("./billing-check").BillingCheck;
   invoices: Array<{ id: string; failure: string | null; nextRetryAt: string | null }>;
   lastPaid: { at: string; amountCents: number; currency: string; periodStart: string; periodEnd: string } | null;

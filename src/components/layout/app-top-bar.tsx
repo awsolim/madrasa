@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import type { NavItem } from "@/components/layout/horizontal-nav";
-import { useStudentNotificationCounts, useTeacherNotificationCounts } from "@/hooks/use-notification-counts";
+import { useAdminNotificationCounts, useStudentNotificationCounts, useTeacherNotificationCounts } from "@/hooks/use-notification-counts";
 import { emptyUserAccess, getAccountLabel, type UserAccess } from "@/lib/authz";
 import {
   getCachedMosqueChrome,
@@ -26,8 +26,9 @@ import { cn } from "@/lib/utils";
 import { useStandaloneMode } from "@/lib/pwa/install";
 import { useDismissMenu } from "@/hooks/use-dismiss-menu";
 import { useMobileNavViewport } from "@/hooks/use-mobile-nav-viewport";
+import { SignInLink } from "@/components/auth/sign-in-link";
 
-function BottomNav({ items, inboxBadgeCount = 0, inboxActionRequired = false }: { items: NavItem[]; inboxBadgeCount?: number; inboxActionRequired?: boolean }) {
+function BottomNav({ items, inboxBadgeCount = 0, inboxActionRequired = false, masjidBadgeCount = 0 }: { items: NavItem[]; inboxBadgeCount?: number; inboxActionRequired?: boolean; masjidBadgeCount?: number }) {
   const standalone = useStandaloneMode();
   const pathname = usePathname();
   const router = useRouter();
@@ -71,7 +72,7 @@ function BottomNav({ items, inboxBadgeCount = 0, inboxActionRequired = false }: 
       >
         {visibleItems.map((item) => {
           const active = isNavItemActive(pathname, item);
-          const badgeCount = item.label === "Inbox" ? inboxBadgeCount : 0;
+          const badgeCount = item.label === "Inbox" ? inboxBadgeCount : item.label === "Masjid" ? masjidBadgeCount : 0;
           const actionRequired = item.label === "Inbox" ? inboxActionRequired : false;
           return (
             <Link
@@ -130,8 +131,10 @@ export function MobileBottomNav({
   const { totalCount: teacherTotalCount, actionRequired: teacherActionRequired } = useTeacherNotificationCounts(showTeacherBadges ? (mosqueSlug ?? "") : "");
   const inboxBadgeCount = showStudentBadges ? studentTotalCount : showTeacherBadges ? teacherTotalCount : 0;
   const inboxActionRequired = showStudentBadges ? studentActionRequired : showTeacherBadges ? teacherActionRequired : false;
+  const showAdminBadges = resolvedItems.some(item => item.href === `/m/${mosqueSlug}/admin/masjid`);
+  const { unreadCount: masjidBadgeCount } = useAdminNotificationCounts(showAdminBadges ? mosqueSlug ?? "" : "");
 
-  return <BottomNav items={resolvedItems} inboxBadgeCount={inboxBadgeCount} inboxActionRequired={inboxActionRequired} />;
+  return <BottomNav items={resolvedItems} inboxBadgeCount={inboxBadgeCount} inboxActionRequired={inboxActionRequired} masjidBadgeCount={masjidBadgeCount} />;
 }
 
 // Same-route full-screen overlays (e.g. ApplicationReviewOverlay) never change the
@@ -456,6 +459,8 @@ export function AppTopBar({
   const accountResolved = session !== undefined && (session === null || (accessResolved && profileResolved));
   const topBarReady = chromeResolved && accountResolved && standalone !== null;
   const resolvedMobileItems = mobileNavItems ?? navItems;
+  const showAdminBadges = resolvedMobileItems.some(item => item.href === `/m/${mosqueSlug}/admin/masjid`);
+  const { unreadCount: adminUnreadCount } = useAdminNotificationCounts(showAdminBadges ? mosqueSlug ?? "" : "");
   const webMenuItems = primaryNavLabels
     .map((label) => resolvedMobileItems.find((item) => item.label === label))
     .filter((item): item is NavItem => Boolean(item));
@@ -480,10 +485,10 @@ export function AppTopBar({
         </div>
         {standalone === false ? (
           <>
-          <div className="flex min-w-0 flex-col items-end text-right leading-tight">
+          {session ? <div className="flex min-w-0 flex-col items-end text-right leading-tight">
             <span className="max-w-full truncate text-xs font-semibold text-[#26323A]">{userFirstName}</span>
             {session ? <span className="max-w-full truncate text-[10px] text-[#6B747B]">{accountLabel}</span> : null}
-          </div>
+          </div> : <div className="flex justify-end"><SignInLink href={`/m/${mosqueSlug}/login`} /></div>}
           <div ref={pageMenuRef} className="absolute right-[14px] top-[calc(100%-1px)] min-w-0">
             <button
               type="button"
@@ -500,6 +505,7 @@ export function AppTopBar({
               className="press-feedback flex min-h-11 items-center gap-2 rounded-b-xl border-x border-b border-[#E4E9EC] bg-white px-4 pb-1 text-sm font-semibold text-[#294A40] shadow-[0_3px_4px_rgba(38,50,58,0.04)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]"
             >
               <span>{currentPage?.label ?? "Navigate"}</span>
+              {adminUnreadCount > 0 ? <span className="text-xs font-bold text-[#B42318]" aria-label={`${adminUnreadCount} unread masjid notifications`}>{adminUnreadCount > 99 ? "99+" : adminUnreadCount}</span> : null}
               <svg viewBox="0 0 20 20" className={cn("h-4 w-4 text-[#526A60]", pageMenuOpen && "rotate-180")} fill="none" aria-hidden>
               <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -531,6 +537,7 @@ export function AppTopBar({
                     className={cn("press-feedback flex min-h-12 items-center gap-3 rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-[#17624F]", active ? "bg-[#F0F3F1] font-semibold text-[#17624F]" : "text-[#52616A] hover:bg-[#F5F6F5]")}>
                     <NavIcon label={item.label} active={active} />
                     <span className="flex-1">{item.label}</span>
+                    {item.label === "Masjid" && adminUnreadCount > 0 ? <span className="text-xs font-bold text-[#B42318]">{adminUnreadCount > 99 ? "99+" : adminUnreadCount}</span> : null}
                     {active ? <span aria-hidden>✓</span> : null}
                   </Link>;
                 })}
@@ -540,14 +547,14 @@ export function AppTopBar({
           </>
         ) : (
         <div className="flex min-w-0 items-center justify-end gap-1.5">
-          <span className="flex min-w-0 max-w-full flex-col items-end justify-center leading-none">
+          {session ? <span className="flex min-w-0 max-w-full flex-col items-end justify-center leading-none">
               <span className="max-w-full truncate text-right text-[12px] font-semibold leading-[13px] text-[var(--text-primary)]">
                 {userFirstName}
               </span>
               {session ? <span className="mt-px max-w-full truncate text-right text-[8px] font-medium leading-[9px] text-[var(--text-subtle)]">
                 {accountLabel}
               </span> : null}
-            </span>
+            </span> : <SignInLink href={`/m/${mosqueSlug}/login`} />}
         </div>
         )}
       </div>

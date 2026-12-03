@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import type { NotificationCounts } from "@/lib/notifications/inbox";
 import { getCachedSessionSnapshot, loadCachedSession, subscribeCachedSession } from "@/lib/client-cache";
 import { invalidateQuery, useCachedQuery } from "@/lib/query-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import type { AdminNotificationCounts } from "@/lib/notifications/admin";
 
 const emptyCounts: NotificationCounts = { announcementCount: 0, noteCount: 0, requestCount: 0, actionRequired: false };
 
@@ -24,7 +26,7 @@ export function fetchTeacherNotificationCounts(slug: string, _userId: string) {
   return fetchCounts(slug, "teacher");
 }
 
-function useSessionUserId() {
+export function useSessionUserId() {
   const [session, setSession] = useState(() => getCachedSessionSnapshot());
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +56,7 @@ function useNotificationChanges(key: string | null) {
       window.addEventListener("tareeqah:notifications-changed", onNotificationsChanged);
       document.addEventListener("visibilitychange", onResume);
       window.addEventListener("online", onResume);
+      window.addEventListener("focus", onResume);
     }
     watchedKeys.set(key, (watchedKeys.get(key) ?? 0) + 1);
     return () => {
@@ -64,6 +67,7 @@ function useNotificationChanges(key: string | null) {
         window.removeEventListener("tareeqah:notifications-changed", onNotificationsChanged);
         document.removeEventListener("visibilitychange", onResume);
         window.removeEventListener("online", onResume);
+        window.removeEventListener("focus", onResume);
       }
     };
   }, [key]);
@@ -86,4 +90,23 @@ export function useTeacherNotificationCounts(slug: string) {
   useNotificationChanges(key);
   const { requestCount, actionRequired } = data ?? emptyCounts;
   return { requestCount, actionRequired, totalCount: actionRequired ? Math.max(requestCount, 1) : requestCount };
+}
+
+const adminNavigationRefresh = new Map<string, number>();
+export function useAdminNotificationCounts(slug: string) {
+  const pathname = usePathname();
+  const userId = useSessionUserId();
+  const key = slug && userId ? `notification-counts:admin:${slug}:${userId}` : null;
+  const { data, error } = useCachedQuery<AdminNotificationCounts>(key, async () => {
+    const result = await createSupabaseBrowserClient().rpc("get_admin_notification_counts", { p_slug: slug });
+    if (result.error) throw result.error;
+    return result.data as unknown as AdminNotificationCounts;
+  }, { staleTimeMs: 20_000, persist: false });
+  useNotificationChanges(key);
+  useEffect(() => {
+    if (!key || Date.now() - (adminNavigationRefresh.get(key) ?? 0) < 20_000) return;
+    adminNavigationRefresh.set(key, Date.now());
+    invalidateQuery(key);
+  }, [key, pathname]);
+  return { unreadCount: data?.unreadCount ?? 0, attentionCount: data?.attentionCount ?? 0, error };
 }

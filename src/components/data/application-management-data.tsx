@@ -511,7 +511,7 @@ export function ProgramApplicationsData({ slug, programId, mode = "teacher" }: {
 }
 
 function PaymentReminderConfirmModal({ programTitle, rows, remindedToday, busy, onClose, onConfirm }: { programTitle: string; rows: ApplicationRow[]; remindedToday: Set<string>; busy: boolean; onClose: () => void; onConfirm: (message: string) => Promise<void> | void }) {
-  const [message, setMessage] = useState(`Your application to ${programTitle} has been approved and is waiting for payment. Complete payment in Madrasa to finish registration and activate enrollment.`);
+  const [message, setMessage] = useState(`Your application to ${programTitle} has been approved, but enrollment is not complete. Select Complete enrollment below, sign in with the account used to apply if asked, and finish registration. Review the amount and first payment date shown before confirming.`);
   const recipients = rows.map((row) => ({
     requestId: row.request.id,
     student: row.student?.full_name || "Student",
@@ -540,6 +540,7 @@ function PaymentReminderConfirmModal({ programTitle, rows, remindedToday, busy, 
             <span className="text-xs font-semibold uppercase tracking-wide text-[#7B858C]">Email message</span>
             <textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1200} rows={5} className="mt-2 w-full resize-none rounded-[14px] border border-[#C9D3D7] px-3 py-2.5 text-sm leading-6 outline-none focus:border-[#17624F]" />
           </label>
+          <div><span className="inline-block rounded-lg bg-[#17624F] px-4 py-2 text-sm font-semibold text-white">Complete enrollment</span><p className="mt-2 text-xs text-[#6B747B]">Each email links to that student’s approved application.</p></div>
           {sendable.length === 0 ? <p className="rounded-[12px] bg-[#F4F7F8] px-3 py-2.5 text-xs font-medium text-[#52616A]">No new emails can be sent. Each available recipient was already emailed today, or has no email address.</p> : <p className="text-xs text-[#6B747B]">This will send to {sendable.length} application{sendable.length === 1 ? "" : "s"}. A reminder can only be sent once per application each day.</p>}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-[#E7ECEF] px-5 py-4">

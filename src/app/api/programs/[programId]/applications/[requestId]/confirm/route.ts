@@ -3,6 +3,7 @@ import { recordFinanceAuditEvent } from "@/lib/finance/audit";
 import { ensurePaymentTermsForRequest } from "@/lib/finance/payment-terms";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { enrollmentProfileFields, hasCompleteEnrollmentProfile } from "@/lib/profile-completion";
 
 export const runtime = "nodejs";
 
@@ -45,6 +46,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (enrollmentRequest.admission_completed_at) {
       return Response.json({ error: "This registration has already been completed." }, { status: 409 });
     }
+    const profile = await supabase.from("profiles").select(enrollmentProfileFields).eq("id",user.id).maybeSingle();
+    if(profile.error)throw profile.error;
+    if(!hasCompleteEnrollmentProfile(profile.data))return Response.json({error:"Finish your profile before completing registration.",code:"PROFILE_INCOMPLETE"},{status:409});
 
     const { data: program, error: programError } = await supabase.from("programs").select("*").eq("id", programId).maybeSingle();
     if (programError || !program) {

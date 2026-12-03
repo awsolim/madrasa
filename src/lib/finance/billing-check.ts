@@ -22,6 +22,7 @@ export type BillingCheck = {
 };
 
 export type InvoiceEvidence = {
+  settlement?: "waiver" | "external";
   id: string;
   status: string | null;
   amountRemaining: number;
@@ -75,5 +76,5 @@ export function checkSubscriptionBilling(subscription: SubscriptionEvidence, inv
   const futureBill = invoices.find(invoice => invoice.status === "open" && invoice.dueAt > now && invoice.periods.some(period => period.start <= periodStart && period.end >= periodEnd));
   if (futureBill) return { group: "current", label: "Payment upcoming", explanation: "The current bill is not due yet.", nextPaymentAt: iso(futureBill.dueAt), bills: [], checkedAt, ...payment };
   if (!currentSettled) return review("No settled bill covering the current billing period was found. A bill may still be preparing or the records may need correction.");
-  return { group: "current", label: "Up to date", explanation: "The current billing period is settled and no outstanding Stripe bills were found.", bills: [], checkedAt, ...payment, ...(!subscription.cancelAtPeriodEnd ? { nextPaymentAt: iso(periodEnd) } : {}) };
+  return { group: "current", label: currentSettled.settlement === "waiver" ? "Waived" : currentSettled.settlement === "external" ? "Paid externally" : "Up to date", explanation: "The current billing period is settled and no outstanding Stripe bills were found.", bills: [], checkedAt, ...payment, ...(!subscription.cancelAtPeriodEnd ? { nextPaymentAt: iso(periodEnd) } : {}) };
 }

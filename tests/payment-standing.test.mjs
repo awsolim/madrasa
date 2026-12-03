@@ -35,6 +35,7 @@ function harness({ emailEnabled = true, cooldown = false, processing = false, pa
     if (name === './payment-reminder') return helpers;
     if (name === './invoice-coverage') return { invoiceBillingCoverage: () => ({ complete: true, periods: [] }) };
     if (name === './billing-month') return { mergeBillingMonthChecks: checks => checks[0] };
+    if (name === './cycle-adjustment-server') return {readCycleAdjustments:async()=>[]};
     if (name === './check-stripe-billing') return { checkStripeBilling: async (_stripe, subscription, options, _deadline, month, observe) => { calls.push(['subscription', subscription, options.stripeAccount, month?.value]); observe([invoice]); return { bills: [bill], checkedAt: new Date().toISOString() }; } };
     throw Error(name);
   } });

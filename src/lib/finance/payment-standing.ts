@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { Database } from "@/lib/supabase/types";
 import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { checkStripeBilling } from "./check-stripe-billing";
+import { readCycleAdjustments } from "./cycle-adjustment-server";
 import { mergeBillingMonthChecks } from "./billing-month";
 import { invoiceBillingCoverage } from "./invoice-coverage";
 import { paymentPeriod, reminderCooldown, stripeInvoiceUrl, type PaymentStanding, type PaymentReminder } from "./payment-reminder";
@@ -15,9 +16,10 @@ const iso = (n: number) => new Date(n * 1000).toISOString();
 // Only call after finance authorization. All Stripe IDs originate in this
 // student's class records, never from a browser-supplied invoice/customer ID.
 export async function loadPaymentStanding(db: DB, programId: string, studentId: string, month?: { value: string; timeZone: string }, details = true, deadline = Date.now() + 25_000) {
-  const [subscriptions, terms] = await Promise.all([
+  const [subscriptions, terms, adjustments] = await Promise.all([
     db.from("program_subscriptions").select("stripe_subscription_id, stripe_account_id").eq("program_id", programId).eq("student_profile_id", studentId).limit(11),
     db.from("program_payment_terms").select("stripe_subscription_id").eq("program_id", programId).eq("student_profile_id", studentId).limit(51),
+    readCycleAdjustments(db, programId, studentId),
   ]);
   if (subscriptions.error || terms.error || subscriptions.data.length > 10 || terms.data.length > 50) throw new Error("Could not verify this student's billing records.");
   const account = subscriptions.data.find(s => s.stripe_account_id)?.stripe_account_id;
@@ -28,7 +30,7 @@ export async function loadPaymentStanding(db: DB, programId: string, studentId: 
   const stripe = ids.length ? getStripe() : null;
   const invoices = new Map<string, Stripe.Invoice>();
   const checks = [];
-  for (const subscription of ids) checks.push(await checkStripeBilling(stripe!, subscription, options, deadline, month, batch => batch.forEach(invoice => invoices.set(invoice.id, invoice))));
+  for (const subscription of ids) checks.push(await checkStripeBilling(stripe!, subscription, options, deadline, month, batch => batch.forEach(invoice => invoices.set(invoice.id, invoice)), adjustments));
   const check = checks.length ? mergeBillingMonthChecks(checks) : null;
   const invoiceDetails: PaymentStanding["invoices"] = [];
   if (details && stripe && check) for (const bill of check.bills.slice(0, 10)) {
@@ -48,7 +50,7 @@ export async function loadPaymentStanding(db: DB, programId: string, studentId: 
     at: iso(paid.status_transitions.paid_at!), amountCents: paid.amount_paid, currency: paid.currency,
     periodStart: iso(Math.min(...coverage.periods.map(p => p.start))), periodEnd: iso(Math.max(...coverage.periods.map(p => p.end))),
   } : null;
-  return { check, invoices, stripe, options, standing: check ? { check, invoices: invoiceDetails, lastPaid } satisfies PaymentStanding : null };
+  return { check, invoices, stripe, options, standing: check ? { check, invoices: invoiceDetails, lastPaid, adjustments: adjustments.filter(a => ["scheduled", "processing", "review"].includes(a.status)).map(a => ({ month: a.month, kind: a.kind, status: a.status })) } satisfies PaymentStanding : null };
 }
 
 export async function previewStudentReminders(db: DB, program: { id: string; title: string; mosque_id: string; schedule_timezone: string | null }, studentId: string, month?: string, deadline = Date.now() + 25_000) {

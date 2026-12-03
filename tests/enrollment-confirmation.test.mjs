@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { enrollmentPaymentLine } from '../src/lib/finance/enrollment-notification.ts';
+import { profileCompletion } from './helpers/profile-completion.mjs';
 
 const code = ts.transpileModule(await readFile(new URL('../src/app/api/enrollment-requests/complete-admission/route.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -21,7 +22,7 @@ for (const [paymentType, external, expected] of [
       return { error: null, data: {
         enrollment_requests: { id: 'request', program_id: 'program', student_profile_id: 'child', parent_profile_id: 'parent', status: 'approved', payment_bypassed: true, payment_type: paymentType, payment_bypass_external: external },
         programs: { title: 'Class', mosque_id: 'mosque' },
-        mosques: { slug: 'demo' }, profiles: { full_name: 'Student' },
+        mosques: { slug: 'demo' }, profiles: { full_name: 'Student', account_type:'parent',phone_number:'+17805551234',gender:'male',date_of_birth:'1980-01-01' },
       }[table] };
     } }),
   };
@@ -34,6 +35,7 @@ for (const [paymentType, external, expected] of [
     if (name.endsWith('/email/notifications')) return { sendProfileNotificationEmails: async (_db, _ids, payload) => emails.push(payload) };
     if (name.endsWith('/programs/enrollment-activation')) return { activateEnrollmentForRequest: async (_db, payload) => activated.push(payload) };
     if (name.endsWith('/monitoring/log-error')) return { logServerError: async () => {} };
+    if(name.endsWith('/profile-completion'))return profileCompletion;
     throw Error(name);
   } });
   const response = await exports.POST(new Request('https://demo.madrasa.ca/api/enrollment-requests/complete-admission', {

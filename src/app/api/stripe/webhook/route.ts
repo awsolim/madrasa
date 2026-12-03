@@ -9,6 +9,7 @@ import { getProgramFinanceRecipientProfileIds } from "@/lib/push/program-recipie
 import { sendPushNotification } from "@/lib/push/send-push";
 import { logServerError } from "@/lib/monitoring/log-error";
 import { insertProgramPayment } from "@/lib/finance/payments";
+import { completeOpeningCycleAdjustment, reconcileCycleInvoice } from "@/lib/finance/cycle-adjustment-server";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import type { Database } from "@/lib/supabase/types";
 import { getTenantAppUrl } from "@/lib/email/resend";
@@ -380,6 +381,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
   }
   const stripeRequestOptions = shouldUseStripeConnect() && stripeAccountId ? { stripeAccount: stripeAccountId } : undefined;
   const stripeSubscription = await getStripe().subscriptions.retrieve(subscriptionId, undefined, stripeRequestOptions);
+  const cycleAdjustment = await reconcileCycleInvoice(supabase, getStripe(), invoice, stripeAccountId);
   const subscriptionPeriod = getSubscriptionPeriod(stripeSubscription);
 
   const { error: periodUpdateError } = await supabase
@@ -439,11 +441,11 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
     studentProfileId: subscriptionRow.student_profile_id,
     actorProfileId: null,
     eventType: "invoice_paid",
-    summary: `Payment received for ${studentLabel}.`,
-    metadata: { stripeSubscriptionId: subscriptionId, amountPaidCents: invoice.amount_paid },
+    summary: cycleAdjustment ? `${cycleAdjustment.month}: ${cycleAdjustment.kind === "external" ? "payment received externally" : "payment waived"} for ${studentLabel}.` : invoice.amount_paid > 0 ? `Payment received for ${studentLabel}.` : `No-charge invoice settled for ${studentLabel}.`,
+    metadata: { stripeSubscriptionId: subscriptionId, stripeInvoiceId: invoice.id, amountPaidCents: invoice.amount_paid },
   });
 
-  if (!suppressNotifications && shouldNotifyRecurringPayment(invoice.amount_paid, invoice.billing_reason)) {
+  if (!cycleAdjustment && !suppressNotifications && shouldNotifyRecurringPayment(invoice.amount_paid, invoice.billing_reason)) {
     await notifyProgramManagers(supabase, subscriptionRow.program_id, {
       eventKey: `stripe-invoice-paid:${invoice.id}`,
       title: "Payment received",
@@ -482,7 +484,7 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotif
     actorProfileId: null,
     eventType: "payment_failed",
     summary: `Payment failed for ${studentLabel}. The student remains enrolled; billing will show as past due.`,
-    metadata: { stripeSubscriptionId: subscriptionId },
+    metadata: { stripeSubscriptionId: subscriptionId, stripeInvoiceId: invoice.id },
   });
 
   await notifyProgramManagers(supabase, subscriptionRow.program_id, {
@@ -551,6 +553,7 @@ export async function POST(request: Request) {
       // for Stripe's signed success event instead of granting access or asking
       // Stripe to endlessly retry the original unpaid completion event.
       if (event.type !== "checkout.session.completed" || session.payment_status !== "unpaid") {
+        await completeOpeningCycleAdjustment(createSupabaseServiceClient(), session, stripeAccountId);
         await upsertPaidEnrollmentFromSession(session, stripeAccountId, isReconciliation);
       }
     }

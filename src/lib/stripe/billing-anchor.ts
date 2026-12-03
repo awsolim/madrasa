@@ -35,7 +35,7 @@ export type MonthlyCheckoutPlan = {
   firstRecurringChargeAt: number | undefined;
   chargeFullOpeningPeriod?: boolean;
   openingPeriodStart?: number;
-  waiverReason?: "november_2026" | "late_month";
+  waiverReason?: "november_2026" | "late_month" | "staff";
 };
 
 /**
@@ -47,7 +47,7 @@ export type MonthlyCheckoutPlan = {
  * - the full approved monthly price then renews on the next 1st.
  */
 export function monthlyCheckoutPlan(
-  program: { id?: string; monthly_billing_anchor: string; schedule_timezone?: string | null },
+  program: { id?: string; monthly_billing_anchor: string; schedule_timezone?: string | null; openingWaiver?: boolean },
   now = new Date(),
 ): MonthlyCheckoutPlan {
   if (program.monthly_billing_anchor !== "first_of_month") {
@@ -63,7 +63,7 @@ export function monthlyCheckoutPlan(
   const novemberException = program.id === "6cb4630d-5d08-4f36-9b5b-35b59e8e8620"
     && current.year === 2026 && current.month === 11;
   const lateMonth = current.day > 25;
-  const waiveOpeningPeriod = novemberException || lateMonth;
+  const waiveOpeningPeriod = novemberException || lateMonth || Boolean(program.openingWaiver);
   if (current.day === 1 && !waiveOpeningPeriod) {
     return { billingAnchor: undefined, prorateOpeningPeriod: false, waiveOpeningPeriod: false, firstRecurringChargeAt: nextFirst };
   }
@@ -74,7 +74,7 @@ export function monthlyCheckoutPlan(
     openingPeriodStart: Math.floor(now.getTime() / 1000),
     waiveOpeningPeriod,
     firstRecurringChargeAt: nextFirst,
-    ...(waiveOpeningPeriod ? { waiverReason: novemberException ? "november_2026" as const : "late_month" as const } : {}),
+    ...(waiveOpeningPeriod ? { waiverReason: program.openingWaiver ? "staff" as const : novemberException ? "november_2026" as const : "late_month" as const } : {}),
   };
 }
 

@@ -108,7 +108,7 @@ export function safeReturnTo(value: string | string[] | undefined, slug: string)
   }
 
   const exactPaths = [`/m/${slug}`, `/m/${slug}/account`, `/m/${slug}/schedule`, `/m/${slug}/inbox`, `/m/${slug}/explore`];
-  const allowedPrefixes = [`/m/${slug}/admin/`, `/m/${slug}/teacher/`, `/m/${slug}/portal/`, `/m/${slug}/programs`];
+  const allowedPrefixes = [`/m/${slug}/admin/`, `/m/${slug}/teacher/`, `/m/${slug}/portal/`, `/m/${slug}/programs`, `/m/${slug}/registration/`];
   if (exactPaths.includes(returnTo)) {
     return returnTo;
   }

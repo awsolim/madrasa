@@ -9,6 +9,7 @@ import { NavigationDiagnostics } from "@/components/monitoring/navigation-diagno
 import { MasjidActivityTracker } from "@/components/monitoring/masjid-activity-tracker";
 import { PushNotificationManager } from "@/components/pwa/push-notification-manager";
 import { InstallReminder } from "@/components/pwa/install-reminder";
+import { FamilyProfileCompletion } from "@/components/auth/family-profile-completion";
 
 import { workspaceNavItems } from "@/lib/navigation-paths";
 
@@ -47,6 +48,7 @@ export function AppChrome({
       <DesktopSidebar appName={defaultAppName} mosqueSlug={slug} homeHref={resolvedNav[0]?.href ?? `/m/${slug}/programs`} navItems={resolvedNav} mobileNavItems={resolvedMobileNav} section={section} />
       <div className="md:min-h-screen md:bg-[var(--workspace)] md:pl-72">
         <div className="md:min-h-screen md:overflow-hidden md:bg-transparent">
+          <FamilyProfileCompletion slug={slug} />
           <PageTransitionFrame><WorkspacePages slug={slug} section={section}>{children}</WorkspacePages></PageTransitionFrame>
         </div>
       </div>

@@ -47,6 +47,14 @@ test('sign-in and installed-app landing resolve to role-specific Classes without
   assert.equal(mod.safeReturnTo('/m/masjid/portal/classes?tab=applications&requestId=example', 'masjid'), '/m/masjid/portal/classes?tab=applications&requestId=example');
   assert.equal(mod.safeReturnTo('/m/masjid/teacher/classes/example/students?view=withdrawals', 'masjid'), '/m/masjid/teacher/classes/example/students?view=withdrawals');
 });
+test('email registration links survive sign-in only within the same masjid', () => {
+  const mod = authModule();
+  const target = '/m/assiddiq/registration/12345678-1234-1234-1234-123456789012';
+  assert.equal(mod.safeReturnTo(target, 'assiddiq'), target);
+  for (const rejected of [target.replace('/assiddiq/', '/other/'), 'https://evil.test'+target, '//evil.test'+target]) {
+    assert.equal(mod.safeReturnTo(rejected, 'assiddiq'), undefined);
+  }
+});
 for (const table of ['profiles', 'mosque_memberships', 'mosques']) {
   test(`failed ${table} lookup never resolves as a parent or guest`, async () => {
     await assert.rejects(authModule(table).loadUserAccessByMosqueSlug('masjid'));

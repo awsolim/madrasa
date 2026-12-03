@@ -17,6 +17,7 @@ function fixture({active=false,completed=false,checkoutComplete=false,waived=fal
     if(table==='enrollments')data=active?{id:'enrolled'}:null;
     if(table==='program_subscriptions')data={status:subStatus,stripe_checkout_session_id:'cs_own'};
     if(table==='profiles')data=filters.id==='child'?{full_name:'Child Name'}:{id:'parent',full_name:'Parent Name',email:'parent@example.test',account_type:'parent'};
+    if(table==='mosques')data={slug:'assiddiq'};
     if(table==='notification_delivery_preferences')data={email_enabled:emailEnabled};
     if(table==='enrollment_completion_reminders')data=cooldown?{attempted_at:new Date().toISOString(),sent_at:new Date().toISOString(),status:'sent'}:null;
     return{data};
@@ -28,7 +29,7 @@ function fixture({active=false,completed=false,checkoutComplete=false,waived=fal
     if(name==='./payment-reminder')return{reminderCooldown};
     if(name==='./deliver-payment-reminder')return{deliverPaymentReminder};
     if(name==='./audit')return{recordFinanceAuditEvent:async()=>{}};
-    if(name.endsWith('/email/resend'))return{escapeHtml:v=>v,renderEmailShell:v=>JSON.stringify(v),notificationPreferenceInstructionsHtml:'',notificationPreferenceInstructionsText:'',sendEmail:async payload=>{sent.push(payload);return{skipped:false}}};
+    if(name.endsWith('/email/resend'))return{getTenantAppUrl:(slug,path)=>`https://${slug}.madrasa.ca/${path}`,escapeHtml:v=>v,renderEmailShell:v=>JSON.stringify(v),notificationPreferenceInstructionsHtml:'',notificationPreferenceInstructionsText:'',sendEmail:async payload=>{sent.push(payload);return{skipped:false}}};
     throw Error(name);
   }});
   const program={id:'class',title:'Al Tarteel',mosque_id:'mosque'};
@@ -36,9 +37,12 @@ function fixture({active=false,completed=false,checkoutComplete=false,waived=fal
 }
 test('enrollment reminder is addressed to the parent and explains the full registration flow',async()=>{
   const h=fixture();const [entry]=await h.preview();const p=entry.preview;
-  assert.equal(p.kind,'enrollment');assert.equal(p.recipientId,'parent');assert.equal(p.email,'parent@example.test');assert.equal(entry.url,'');
+  assert.equal(p.kind,'enrollment');assert.equal(p.recipientId,'parent');assert.equal(p.email,'parent@example.test');assert.equal(entry.url,'https://assiddiq.madrasa.ca/registration/request');
   assert.match(p.message,/approval alone do not start the subscription/);assert.match(p.message,/Classes → Applications/);assert.match(p.message,/Start Subscription/);
   assert.equal(await h.send(p),'sent');assert.equal(h.sent.length,1);assert.equal(h.sent[0].to,'parent@example.test');assert.doesNotMatch(h.sent[0].text,/invoice\.stripe\.com/);
+  assert.equal(JSON.parse(h.sent[0].html).action.label,'Complete enrollment');
+  assert.equal(JSON.parse(h.sent[0].html).action.href,entry.url);
+  assert.match(h.sent[0].text,/Complete enrollment: https:\/\/assiddiq.madrasa.ca\/registration\/request/);
 });
 test('completed admission, active enrollment, active subscription, waived and foreign-class requests are excluded',async()=>{
   for(const options of [{completed:true},{active:true},{subStatus:'active'},{waived:true},{requestProgram:'other-class'},{checkoutComplete:true}])assert.equal((await fixture(options).preview()).length,0);

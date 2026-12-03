@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { PageTitleBar } from "@/components/layout/page-title-bar";
 import { ProgramApplyData, ProgramDetailData, PublicProgramsData } from "@/components/data/supabase-public-sections";
 import { GuestAccountPage } from "@/components/pages/guest-account-page";
+import { FamilyProfileCompletion } from "@/components/auth/family-profile-completion";
 import { cn } from "@/lib/utils";
 import { getClassesLandingHref, loadUserAccessByMosqueSlug } from "@/lib/authz";
 import { loadCachedSession } from "@/lib/client-cache";
@@ -79,7 +80,7 @@ export function ProgramApplyPage({ programId, slug }: { programId: string; slug:
     <>
       <PageTitleBar title="Apply" backHref={`/m/${slug}/programs/${programId}`} backLabel="Class" tone="teal" />
       <PublicWorkspace>
-        <ProgramApplyData slug={slug} programId={programId} />
+        <FamilyProfileCompletion slug={slug} required><ProgramApplyData slug={slug} programId={programId} /></FamilyProfileCompletion>
       </PublicWorkspace>
     </>
   );

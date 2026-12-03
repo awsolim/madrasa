@@ -6,7 +6,7 @@ import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { reminderCooldown, type PaymentReminder } from "./payment-reminder";
 import { deliverPaymentReminder } from "./deliver-payment-reminder";
 import { recordFinanceAuditEvent } from "./audit";
-import { escapeHtml, renderEmailShell, sendEmail, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText } from "@/lib/email/resend";
+import { escapeHtml, getTenantAppUrl, renderEmailShell, sendEmail, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText } from "@/lib/email/resend";
 type DB=SupabaseClient<Database>;
 type Program={id:string;title:string;mosque_id:string};
 
@@ -36,6 +36,10 @@ export async function stillAwaitingEnrollment(db:DB,programId:string,requestId:s
 
 export async function previewEnrollmentReminders(db:DB,program:Program,requestIds:string[],customMessage?:string,deadline=Date.now()+25_000) {
   const entries:Array<{preview:PaymentReminder;url:string}>=[];
+  if(!requestIds.length)return entries;
+  const mosque=await db.from("mosques").select("slug").eq("id",program.mosque_id).maybeSingle();
+  if(mosque.error || !mosque.data?.slug)throw new Error("The masjid's enrollment link could not be loaded.");
+  const slug=mosque.data.slug;
   const queue=[...new Set(requestIds)];let cursor=0;
   await Promise.all(Array.from({length:Math.min(4,queue.length)},async()=>{while(cursor<queue.length){
     const requestId=queue[cursor++];
@@ -56,9 +60,10 @@ export async function previewEnrollmentReminders(db:DB,program:Program,requestId
       : preference.data?.email_enabled===false ? "Recipient has turned off application emails." : null;
     const studentName=student.data?.full_name || "Student";
     const subject=`Complete enrollment: ${program.title}`;
+    const url=getTenantAppUrl(slug,`registration/${encodeURIComponent(requestId)}`);
     const message=customMessage || `${studentName}’s application to ${program.title} has been approved, but enrollment is not complete. Applying and receiving approval alone do not start the subscription or complete registration.\n\nPlease open Madrasa → Classes → Applications, select ${studentName}’s approved application, and choose Complete Registration. ${["monthly","annual"].includes(request.payment_type || "")?"Continue through Start Subscription and finish the Stripe setup.":"Finish the Stripe payment screen."} Review the amount and first payment date shown before confirming.\n\nPlease complete this promptly. If the student has already been attending, contact the class director so attendance and payment arrangements can be checked.`;
-    const fingerprint=createHash("sha256").update(JSON.stringify([requestId,request.student_profile_id,recipient?.id,recipient?.email,subject,message])).digest("hex");
-    entries.push({url:"",preview:{kind:"enrollment",requestId,invoiceId:`enrollment:${requestId}`,studentId:request.student_profile_id,studentName,
+    const fingerprint=createHash("sha256").update(JSON.stringify([requestId,request.student_profile_id,recipient?.id,recipient?.email,subject,message,url])).digest("hex");
+    entries.push({url,preview:{kind:"enrollment",requestId,enrollmentUrl:url,invoiceId:`enrollment:${requestId}`,studentId:request.student_profile_id,studentName,
       recipientId:recipient?.id ?? null,recipientName:recipient?.full_name || "Recipient",email:recipient?.email || null,
       amountCents:0,currency:"cad",periodStart:"",periodEnd:"",dueAt:"",subject,message,fingerprint,eligible:!unavailableReason,unavailableReason,
       attemptedAt:log.data?.attempted_at ?? null,sentAt:log.data?.sent_at ?? null,nextEligibleAt}});
@@ -67,11 +72,11 @@ export async function previewEnrollmentReminders(db:DB,program:Program,requestId
 }
 
 export async function sendEnrollmentReminder(db:DB,program:Program,p:PaymentReminder,actorId:string,fingerprint:string) {
-  if(p.kind!=="enrollment" || !p.requestId)throw new Error("Invalid enrollment reminder.");
+  if(p.kind!=="enrollment" || !p.requestId || !p.enrollmentUrl)throw new Error("Invalid enrollment reminder.");
   return deliverPaymentReminder(p,fingerprint,{
     claim:async()=>{const r=await db.rpc("claim_enrollment_completion_reminder",{p_request_id:p.requestId!,p_recipient_id:p.recipientId!,p_actor_id:actorId});if(r.error)throw r.error;return r.data},
     stillUnpaid:async()=>{const fresh=await stillAwaitingEnrollment(db,program.id,p.requestId!);return Boolean(fresh && fresh.student_profile_id===p.studentId && (fresh.parent_profile_id || fresh.student_profile_id)===p.recipientId)},
-    send:attempt=>sendEmail({to:p.email!,subject:p.subject,html:renderEmailShell({title:"Complete your enrollment",eyebrow:program.title,body:`<p style="white-space:pre-line">${escapeHtml(p.message)}</p>${notificationPreferenceInstructionsHtml}`}),text:`${p.message}\n\n${notificationPreferenceInstructionsText}`,idempotencyKey:`enrollment-completion:${attempt}`,timeoutMs:8000}),
+    send:attempt=>sendEmail({to:p.email!,subject:p.subject,html:renderEmailShell({title:"Complete your enrollment",eyebrow:program.title,body:`<p style="white-space:pre-line">${escapeHtml(p.message)}</p><p>Sign in with the account used to apply if asked. You will return to this application.</p>${notificationPreferenceInstructionsHtml}`,action:{label:"Complete enrollment",href:p.enrollmentUrl!}}),text:`${p.message}\n\nComplete enrollment: ${p.enrollmentUrl}\nSign in with the account used to apply if asked. You will return to this application.\n\n${notificationPreferenceInstructionsText}`,idempotencyKey:`enrollment-completion:${attempt}`,timeoutMs:8000}),
     record:async(attempt,sent)=>{
       const r=await db.from("enrollment_completion_reminders").update({status:sent?"sent":"failed",sent_at:sent?new Date().toISOString():null}).eq("request_id",p.requestId!).eq("attempt_id",attempt);
       if(r.error)throw r.error;

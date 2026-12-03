@@ -22,7 +22,7 @@ export function normalizePhoneNumber(rawPhone: string, countryCode = "+1") {
   const codeDigits = normalizedCode.replace(/\D/g, "");
   const nationalDigits = hasExplicitCountryCode && digits.startsWith(codeDigits) ? digits.slice(codeDigits.length) : digits;
 
-  if (normalizedCode === "+1") {
+  if (normalizedCode === "+1" && (!hasExplicitCountryCode || digits.startsWith("1"))) {
     const tenDigits = nationalDigits.length === 11 && nationalDigits.startsWith("1") ? nationalDigits.slice(1) : nationalDigits;
 
     if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(tenDigits)) {

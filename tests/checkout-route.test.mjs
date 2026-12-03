@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from '../src/lib/stripe/billing-anchor.ts';
+import { profileCompletion } from './helpers/profile-completion.mjs';
+import * as billingMonth from '../src/lib/finance/billing-month.ts';
 
 const code = ts.transpileModule(await readFile(new URL('../src/app/api/stripe/checkout/route.ts',import.meta.url),'utf8'),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
@@ -16,7 +18,7 @@ function checkout(options={}) {
   const terms={id:'terms',status:'payment_required',payment_type:'monthly',amount_cents:10000,currency:'cad',monthly_billing_anchor:'signup_date',...options.terms};
   const db={auth:{getUser:async()=>({data:{user:options.user===null?null:{id:options.user??'parent',email:'parent@example.test'}},error:null})},from:table=>{
     const query={select(){return this;},eq(){return this;},
-      async maybeSingle(){return {data:table==='enrollment_requests'?application:table==='programs'?program:table==='mosques'?{slug:'demo',stripe_account_id:null}:table==='profiles'?{email:'parent@example.test'}:options.existing??null,error:null};},
+      async maybeSingle(){return {data:table==='enrollment_requests'?application:table==='programs'?program:table==='mosques'?{slug:'demo',stripe_account_id:null}:table==='profiles'?{email:'parent@example.test',full_name:'Parent Name',account_type:'parent',phone_number:'+17805551234',gender:'male',date_of_birth:'1980-01-01',...options.profile}:options.existing??null,error:table==='profiles'?options.profileError??null:null};},
       async single(){return {data:options.closedDuringCheckout?{...program,lifecycle_status:'paused',access_ends_at:'2026-11-27T00:00:00Z'}:program,error:null};},
       async upsert(value){calls.saved.push(value);return {error:options.saveError??null};},
     };return query;}};
@@ -29,6 +31,9 @@ function checkout(options={}) {
     if(name.endsWith('/supabase/service')) return {createSupabaseServiceClient:()=>db};
     if(name.endsWith('/monitoring/log-error')) return {logServerError:async(_db,value)=>calls.logs.push(value)};
     if(name.endsWith('/stripe/billing-anchor')) return {monthlyCheckoutTiming,monthlyOpeningLineItems,monthlyOpeningMetadata,monthlyCheckoutPlan:program=>monthlyCheckoutPlan(program,options.now??new Date('2026-11-27T18:00:00Z'))};
+    if(name.endsWith('/profile-completion'))return profileCompletion;
+    if(name.endsWith('/finance/billing-month'))return billingMonth;
+    if(name.endsWith('/finance/cycle-adjustment-server'))return {openingCycleAdjustment:async()=>options.openingAdjustment??null};
     throw Error('Unexpected dependency '+name);
   }});
   return {calls,run:()=>exports.POST(new Request('https://demo.madrasa.ca/api/stripe/checkout',{method:'POST',headers:options.guest?{}:{authorization:'Bearer synthetic','content-type':'application/json'},body:JSON.stringify({enrollmentRequestId:'request'})}))};
@@ -46,6 +51,16 @@ for(const [kind,mode,interval] of [['monthly','subscription','month'],['annual',
     assert.equal(calls.terms.length,1);assert.equal(calls.expired.length,0);
   });
 }
+test('a director opening-month waiver still requires subscription Checkout and saves the full ongoing price',async()=>{
+  const now=new Date();
+  const adjustment={id:'opening-exception',month:billingMonth.billingMonth(now,'UTC'),reason:'Director-approved opening month'};
+  const h=checkout({now,program:{monthly_billing_anchor:'first_of_month'},openingAdjustment:adjustment});
+  assert.equal((await h.run()).status,200);
+  const session=h.calls.sessions[0];
+  assert.equal(session.mode,'subscription');assert.equal(session.payment_method_collection,'always');assert.equal(session.line_items.length,1);
+  assert.equal(session.subscription_data.proration_behavior,'none');assert.equal(session.metadata.cycle_adjustment_id,adjustment.id);assert.equal(session.metadata.waiver_reason,adjustment.reason);
+  assert.equal(h.calls.saved[0].status,'checkout_started');assert.equal(h.calls.saved[0].amount_cents,10000);
+});
 for(const [label,options,status] of [
   ['guest',{guest:true},401],['different family',{user:'outsider'},403],
   ['pending application',{application:{status:'pending'}},409],
@@ -54,11 +69,19 @@ for(const [label,options,status] of [
   ['existing active subscription',{existing:{status:'active'}},409],
   ['waived registration',{terms:{payment_type:'waived'}},409],
   ['invalid approved amount',{terms:{amount_cents:0}},409],
+  ['incomplete Google profile',{profile:{account_type:null,phone_number:null}},409],
+  ['missing parent phone',{profile:{phone_number:null}},409],
 ])test(`checkout blocks ${label} before contacting Stripe`,async()=>{
   const {calls,run}=checkout(options);assert.equal((await run()).status,status);assert.equal(calls.prices.length,0);assert.equal(calls.sessions.length,0);
 });
 test('abandoned checkout does not prevent a fresh checkout attempt',async()=>{
   const {run}=checkout({existing:{status:'checkout_started'}});assert.equal((await run()).status,200);
+});
+test('a failed profile read is a connection error, not an incomplete-profile decision',async()=>{
+  const h=checkout({profileError:{message:'Connection timed out'}});
+  const response=await h.run();assert.equal(response.status,500);
+  assert.equal((await response.json()).code,undefined);
+  assert.equal(h.calls.sessions.length,0);
 });
 test('database rejection expires the unused session and logs the real PostgREST diagnostic',async()=>{
   const {calls,run}=checkout({saveError:{message:'subscription status violates constraint',code:'23514'}});

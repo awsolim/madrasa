@@ -11,6 +11,7 @@ import { useCachedQuery } from "@/lib/query-cache";
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
 import { cn } from "@/lib/utils";
 import { PaymentReminderDialog } from "@/components/data/payment-reminder-dialog";
+import { simpleBillingStatus } from "@/lib/finance/simple-billing-status";
 
 type Program = Database["public"]["Tables"]["programs"]["Row"];
 type CheckResponse = { checks: Record<string, BillingCheck>; checkedAt: string; month: string };
@@ -31,6 +32,7 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   const [checkFailure, setCheckFailure] = useState<string | null>(null);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
+  const [view,setView]=useState<"detailed"|"simple">("detailed");
   const viewerId = getCachedSessionSnapshot()?.user.id;
   const { data, error, refetch } = useCachedQuery<CheckResponse>(viewerId ? `billing-month:${program.id}:${viewerId}:${selectedMonth}` : null, async () => {
     try {
@@ -86,6 +88,12 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   const awaiting = selectedMonth === currentMonth ? applicants : [];
   const visibleApplicants = filter === "attention" ? awaiting.filter(row => `${row.student?.full_name ?? ""} ${row.parent?.full_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => (a.student?.full_name || "Student").localeCompare(b.student?.full_name || "Student")) : [];
+  const simpleEntries=entries.filter(({row})=>`${row.student?.full_name ?? ""} ${row.parent?.full_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a,b)=>(a.row.student?.full_name || "Student").localeCompare(b.row.student?.full_name || "Student"));
+  const simpleApplicants=awaiting.filter(row=>`${row.student?.full_name ?? ""} ${row.parent?.full_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a,b)=>(a.student?.full_name || "Student").localeCompare(b.student?.full_name || "Student"));
+  const reminderEntries=view==="simple"?simpleEntries:visible;
+  const reminderApplicants=view==="simple"?simpleApplicants:visibleApplicants;
   async function refresh() {
     if (refreshing) return;
     setRefreshing(true);
@@ -109,20 +117,25 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   }
   return <div className="space-y-3">
     <div className="flex items-center justify-between gap-3">
-      <select aria-label="Billing month" value={selectedMonth} onChange={event => setSelectedMonth(event.target.value)} className="min-h-11 max-w-[calc(100%-52px)] bg-transparent py-2 pr-2 text-base font-semibold text-[#26323A] focus-visible:outline-2 focus-visible:outline-[#17624F]">{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select>
+      <select aria-label="Billing month" value={selectedMonth} onChange={event => setSelectedMonth(event.target.value)} className="min-h-11 min-w-0 flex-1 bg-transparent py-2 pr-2 text-base font-semibold text-[#26323A] focus-visible:outline-2 focus-visible:outline-[#17624F]">{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select>
+      <select aria-label="Billing view" value={view} onChange={event=>setView(event.target.value as "detailed"|"simple")} className="min-h-11 shrink-0 rounded-md border border-[#D6DCE0] bg-white px-2 text-sm font-medium text-[#26323A] focus-visible:outline-2 focus-visible:outline-[#17624F]"><option value="detailed">Detailed</option><option value="simple">Simple list</option></select>
       <button type="button" disabled={refreshing || checking} onClick={() => void refresh()} aria-label={refreshing ? "Refreshing payments" : "Refresh payments"} title={snapshot ? "Last checked " + new Date(snapshot.checkedAt).toLocaleString("en-CA", { timeZone: timezone }) : "Refresh payments"} className="press-feedback flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#52616A] hover:bg-[#EEF3F2] focus-visible:outline-2 focus-visible:outline-[#17624F] disabled:opacity-40">
         <svg viewBox="0 0 24 24" className={cn("h-5 w-5", refreshing && "animate-spin")} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 8a7 7 0 0 1 11.6-2L20 9M4 15l2.3 3A7 7 0 0 0 17.9 16" /></svg>
       </button>
     </div>
-    <div className="grid grid-cols-2 border-b border-[#DCE3E0]" aria-label="Payment standing">
+    {view==="detailed"?<div className="grid grid-cols-2 border-b border-[#DCE3E0]" aria-label="Payment standing">
       {filters.map(([value, label]) => <button key={value} type="button" onClick={() => setFilter(value)} aria-pressed={filter === value} className={cn("press-feedback flex min-h-11 items-center justify-center gap-2 border-b-2 px-2 text-sm", filter === value ? "border-[#17624F] font-semibold text-[#17624F]" : "border-transparent text-[#657178]")}><span>{label}</span><span className="tabular-nums">{checking ? "—" : entries.filter(entry => matchesFilter(entry.check.group, value)).length + (value === "attention" ? awaiting.length : 0)}</span></button>)}
-    </div>
+    </div>:null}
     <input aria-label="Search student or parent" placeholder="Search student or parent" value={search} onChange={event => setSearch(event.target.value)} className="min-h-11 w-full rounded-xl border border-[#D6DCE0] bg-[#F8FAFB] px-3 text-sm focus-visible:outline-[#17624F]" />
-    {filter === "attention" && !checking && (visible.some(e => e.check.bills.length) || visibleApplicants.length > 0) ? <div className="flex justify-end"><button type="button" onClick={() => setRemindersOpen(true)} className="press-feedback min-h-10 rounded-lg bg-[#17624F] px-3 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Send payment reminders</button></div> : null}
+    {(view==="simple" || filter === "attention") && !checking && (reminderEntries.some(e => e.check.bills.length) || reminderApplicants.length > 0) ? <div className="flex justify-end"><button type="button" onClick={() => setRemindersOpen(true)} className="press-feedback min-h-10 rounded-md bg-[#17624F] px-3 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Send payment reminders</button></div> : null}
     {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
-    {remindersOpen ? <PaymentReminderDialog programId={program.id} studentIds={visible.filter(e => e.check.bills.length).map(e => e.row.enrollment.student_profile_id)} requestIds={visibleApplicants.map(e=>e.request.id)} month={selectedMonth} timeZone={timezone} onClose={() => setRemindersOpen(false)} onSent={setReminderMessage} /> : null}
+    {remindersOpen ? <PaymentReminderDialog programId={program.id} studentIds={reminderEntries.filter(e => e.check.bills.length).map(e => e.row.enrollment.student_profile_id)} requestIds={reminderApplicants.map(e=>e.request.id)} month={selectedMonth} timeZone={timezone} onClose={() => setRemindersOpen(false)} onSent={setReminderMessage} /> : null}
     {error || checkFailure ? <p role="status" className="text-sm text-[#845A1E]">Couldn’t refresh payments. Try again.</p> : null}
-    {checking ? <div role="status" aria-busy="true" aria-label="Checking payments" className="flex justify-center py-10 text-[#17624F]"><svg viewBox="0 0 24 24" className="h-7 w-7 animate-spin" fill="none" aria-hidden><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" opacity="0.2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg><span className="sr-only">Checking payments…</span></div> : <div className="divide-y divide-[#E3E8E6]">
+    {checking ? <div role="status" aria-busy="true" aria-label="Checking payments" className="flex justify-center py-10 text-[#17624F]"><svg viewBox="0 0 24 24" className="h-7 w-7 animate-spin" fill="none" aria-hidden><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" opacity="0.2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg><span className="sr-only">Checking payments…</span></div> : view==="simple" ? <div className="space-y-1" aria-label="Simple student payment list">
+      {simpleEntries.map(({row,check})=><SimpleBillingRow key={row.enrollment.id} name={row.student?.full_name || "Student"} {...simpleBillingStatus(check)} onClick={()=>onOpenStudent(row,check)} />)}
+      {simpleApplicants.map(row=><SimpleBillingRow key={`application:${row.request.id}`} name={row.student?.full_name || "Student"} label="Not enrolled" tone="check" onClick={()=>onOpenApplication?.(row.request.id)} />)}
+      {!simpleEntries.length && !simpleApplicants.length ? <p className="py-8 text-center text-sm text-[#657178]">{search?"No matching students.":"No students for this month."}</p>:null}
+    </div> : <div className="divide-y divide-[#E3E8E6]">
       {visible.map(({ row, check }) => {
         const summary = status(check);
         return <button key={row.enrollment.id} type="button" onClick={() => onOpenStudent(row, check)} className="press-feedback grid min-h-[76px] w-full grid-cols-[minmax(0,1fr)_auto_12px] items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-[#F7F9F8] focus-visible:outline-2 focus-visible:outline-[#17624F] md:gap-6 md:px-3">
@@ -139,4 +152,12 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
       {!visible.length && !visibleApplicants.length ? <p className="py-8 text-center text-sm text-[#657178]">{search ? "No matching students." : !entries.length && !awaiting.length ? "No enrolled students." : filter === "attention" ? "Everyone checked is in order." : "No students in this list."}</p> : null}
     </div>}
   </div>;
+}
+
+function SimpleBillingRow({name,label,tone,onClick}:{name:string;label:string;tone:"paid"|"unpaid"|"check";onClick:()=>void}) {
+  return <button type="button" onClick={onClick} className={cn("press-feedback grid min-h-16 w-full grid-cols-[minmax(0,1fr)_auto_12px] items-center gap-3 border-l-4 px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]",tone==="paid"?"border-[#21834C] bg-[#F2F8F3]":tone==="unpaid"?"border-[#C43A31] bg-[#FFF3F1]":"border-[#B58122] bg-[#FFF9EB]")}>
+    <span className="break-words text-sm font-semibold text-[#26323A]">{name}</span>
+    <span className={cn("max-w-[130px] text-right text-sm font-bold",tone==="paid"?"text-[#17653B]":tone==="unpaid"?"text-[#AD2922]":"text-[#815B13]")}>{label}</span>
+    <svg viewBox="0 0 16 16" className="h-4 w-3 text-[#66766E]" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden><path d="m6 3 5 5-5 5" /></svg>
+  </button>;
 }

@@ -20,5 +20,6 @@ test('enrollment preview identifies incomplete registration without inventing a 
  }});
  const html=renderToStaticMarkup(React.createElement(exports.PaymentReminderDialog,{programId:'class',studentIds:[],requestIds:['request'],timeZone:'UTC',onClose(){},onSent(){}}));
  assert.match(html,/Awaiting enrollment/);assert.match(html,/parent@example.test/);assert.match(html,/Start Subscription/);
+ assert.match(html,/Complete enrollment/);assert.match(html,/account used to apply/);
  assert.doesNotMatch(html,/\$0\.00|Resolve payment|Stripe’s secure payment page/);
 });

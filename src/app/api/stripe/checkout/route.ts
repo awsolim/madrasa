@@ -5,6 +5,9 @@ import { toProgramStatusFields } from "@/lib/programs/status";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
 import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from "@/lib/stripe/billing-anchor";
+import { hasCompleteEnrollmentProfile } from "@/lib/profile-completion";
+import { openingCycleAdjustment } from "@/lib/finance/cycle-adjustment-server";
+import { billingMonthBounds } from "@/lib/finance/billing-month";
 
 export const runtime = "nodejs";
 
@@ -57,7 +60,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "This registration has already been completed." }, { status: 409 });
     }
 
-    const [{ data: program }, { data: mosque }, { data: profile }, { data: existingSubscription }] = await Promise.all([
+    const [{ data: program }, { data: mosque }, { data: profile, error: profileError }, { data: existingSubscription }] = await Promise.all([
       supabase.from("programs").select("*").eq("id", enrollmentRequest.program_id).maybeSingle(),
       supabase.from("mosques").select("*").eq("id", enrollmentRequest.mosque_id).maybeSingle(),
       supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
@@ -71,6 +74,10 @@ export async function POST(request: Request) {
 
     if (!program || !mosque) {
       return Response.json({ error: "Class payment details could not be loaded." }, { status: 404 });
+    }
+    if(profileError)throw profileError;
+    if (!hasCompleteEnrollmentProfile(profile)) {
+      return Response.json({ error: "Finish your profile before completing registration.", code: "PROFILE_INCOMPLETE" }, { status: 409 });
     }
 
     const programStatusFields = toProgramStatusFields(program);
@@ -153,15 +160,18 @@ export async function POST(request: Request) {
       billing_end_behavior: paymentTerms.billing_end_behavior,
       stripe_price_id: dynamicPrice.id,
     };
+    const openingAdjustment = isRecurringMonthly ? await openingCycleAdjustment(supabase, program.id, enrollmentRequest.student_profile_id, enrollmentRequest.id, program.schedule_timezone || "UTC") : null;
+    if (openingAdjustment && billingMonthBounds(openingAdjustment.month, program.schedule_timezone || "UTC").end - Date.now() / 1000 < 31 * 60) throw new Error("This month's exception is closing. Ask the director to review registration next month.");
+    if (openingAdjustment) Object.assign(checkoutMetadata, { cycle_adjustment_id: openingAdjustment.id });
     const monthlyPlan = isRecurringMonthly
-      ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: program.monthly_billing_anchor === "first_of_month" ? "first_of_month" : paymentTerms.monthly_billing_anchor, schedule_timezone: program.schedule_timezone })
+      ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: program.monthly_billing_anchor === "first_of_month" ? "first_of_month" : paymentTerms.monthly_billing_anchor, schedule_timezone: program.schedule_timezone, openingWaiver: Boolean(openingAdjustment) })
       : null;
     Object.assign(checkoutMetadata, monthlyOpeningMetadata(monthlyPlan, approvedAmount));
     if (monthlyPlan?.waiveOpeningPeriod) {
       Object.assign(checkoutMetadata, {
         opening_period_waived: "true",
         first_charge_at: new Date(monthlyPlan.billingAnchor! * 1000).toISOString(),
-        waiver_reason: monthlyPlan.waiverReason === "november_2026"
+        waiver_reason: openingAdjustment ? openingAdjustment.reason : monthlyPlan.waiverReason === "november_2026"
           ? "Al Tarteel November 2026 opening-period waiver; normal monthly billing begins December 1."
           : "Registration after the 25th: opening month waived; monthly billing begins on the next first.",
       });
@@ -169,6 +179,7 @@ export async function POST(request: Request) {
     const session = await stripe.checkout.sessions.create(
       {
         mode: isRecurring ? "subscription" : "payment",
+        ...(openingAdjustment ? { expires_at: Math.floor(Math.min(Date.now() / 1000 + 23 * 3600, billingMonthBounds(openingAdjustment.month, program.schedule_timezone || "UTC").end)) } : {}),
         ...(monthlyPlan?.waiveOpeningPeriod ? {
           payment_method_collection: "always" as const,
           custom_text: { submit: { message: `No payment today. Your first monthly payment is on ${new Date(monthlyPlan.billingAnchor! * 1000).toLocaleDateString("en-CA", { timeZone: program.schedule_timezone || "UTC", month: "long", day: "numeric", year: "numeric" })}, then on the first of each month.` } },
@@ -218,6 +229,10 @@ export async function POST(request: Request) {
         stripeCheckoutSessionId: session.id,
         stripePriceId: dynamicPrice.id,
       });
+      if (isRecurringMonthly) {
+        const currentAdjustment = await openingCycleAdjustment(supabase, program.id, enrollmentRequest.student_profile_id, enrollmentRequest.id, program.schedule_timezone || "UTC");
+        if ((currentAdjustment?.id ?? null) !== (openingAdjustment?.id ?? null)) throw new Error("Your opening payment changed. Please start Checkout again to see the updated amount.");
+      }
       const { data: currentProgram, error: currentError } = await supabase.from("programs").select("lifecycle_operation_id,access_ends_at,lifecycle_status,publication_status").eq("id", program.id).single();
       if (currentError || currentProgram.lifecycle_operation_id || currentProgram.access_ends_at || ["paused", "cancelled", "completed", "archived"].includes(currentProgram.lifecycle_status) || currentProgram.publication_status === "archived") {
         throw new Error("The class is no longer accepting payments.");

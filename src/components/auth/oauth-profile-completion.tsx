@@ -9,6 +9,8 @@ import { getDefaultLandingHref, loadUserAccessByMosqueSlug } from "@/lib/authz";
 import { normalizePhoneNumber, phoneCountryCodes } from "@/lib/phone";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { clearUserScopedCaches } from "@/lib/client-cache";
+import { browserHref } from "@/lib/navigation-paths";
 
 type AccountType = "student" | "parent" | "teacher";
 
@@ -21,6 +23,7 @@ const accountTypes: Array<{ value: AccountType; label: string }> = [
 export function OAuthProfileCompletion({ slug, returnTo }: { slug: string; returnTo?: string }) {
   const router = useRouter();
   const [accountType, setAccountType] = useState<AccountType>("student");
+  const [existingAccountType, setExistingAccountType] = useState<AccountType | null>(null);
   const [fullName, setFullName] = useState("");
   const [phoneCountryCode, setPhoneCountryCode] = useState("+1");
   const [phone, setPhone] = useState("");
@@ -42,13 +45,29 @@ export function OAuthProfileCompletion({ slug, returnTo }: { slug: string; retur
       }
 
       const metadata = data.session.user.user_metadata;
-      setFullName(String(metadata.full_name ?? metadata.name ?? ""));
+      const result = await supabase.from("profiles").select("account_type,full_name,phone_number,gender,date_of_birth").eq("id",data.session.user.id).maybeSingle();
+      if(result.error)throw result.error;
+      const profile=result.data;
+      if(profile?.account_type === "admin" || profile?.account_type === "child") {
+        router.replace(`/m/${slug}/account`);
+        return;
+      }
+      if(profile?.account_type && ["student","parent","teacher"].includes(profile.account_type)) {
+        setAccountType(profile.account_type as AccountType);
+        setExistingAccountType(profile.account_type as AccountType);
+      }
+      setFullName(profile?.full_name || String(metadata.full_name ?? metadata.name ?? ""));
+      setPhone(profile?.phone_number || "");
+      const country=phoneCountryCodes.find(option=>profile?.phone_number?.startsWith(option.value));
+      if(country)setPhoneCountryCode(country.value);
+      setGender(profile?.gender || "");
+      setDateOfBirth(profile?.date_of_birth || "");
       setEmail(data.session.user.email ?? "");
       setLoading(false);
     }
 
     loadSession().catch((loadError: unknown) => {
-      setError(loadError instanceof Error ? loadError.message : "Could not load your Google profile.");
+      setError(loadError instanceof Error ? loadError.message : "Could not load your profile.");
       setLoading(false);
     });
   }, [router, slug]);
@@ -105,15 +124,15 @@ export function OAuthProfileCompletion({ slug, returnTo }: { slug: string; retur
       return;
     }
 
+    clearUserScopedCaches();
     const access = await loadUserAccessByMosqueSlug(slug).catch(() => null);
     if (!access) { setSaving(false); setError("Your profile was saved, but account access could not load. Please try again."); return; }
     const destination = returnTo ?? getDefaultLandingHref(slug, access);
-    if (accountType === "parent") {
-      router.replace(`/m/${slug}/onboarding/family?returnTo=${encodeURIComponent(destination)}`);
-    } else {
-      router.replace(destination);
-    }
-    router.refresh();
+    const target = accountType === "parent" && !existingAccountType
+      ? `/m/${slug}/onboarding/family?returnTo=${encodeURIComponent(destination)}` : destination;
+    // Reload chrome once after completion so cached role/contact data cannot
+    // leave this returning user looking like an incomplete Google account.
+    window.location.replace(browserHref(target,slug,window.location.hostname));
   }
 
   if (loading) {
@@ -124,13 +143,13 @@ export function OAuthProfileCompletion({ slug, returnTo }: { slug: string; retur
     <form onSubmit={submit} className="space-y-5 p-5 md:p-6">
       <div>
         <p className="text-xl font-semibold text-[#26323A]">Finish your profile</p>
-        <p className="mt-1 text-sm text-[#6B747B]">{email ? `Signed in as ${email}.` : "Google sign in is connected."}</p>
+        <p className="mt-1 text-sm text-[#6B747B]">{email ? `Signed in as ${email}.` : "Complete your account details."}</p>
       </div>
 
       <fieldset>
         <legend className="text-sm font-medium text-[#26323A]">Account type</legend>
-        <div className="mt-2 grid grid-cols-3 border border-[#D6DCE0]">
-          {accountTypes.map((type) => (
+        <div className={cn("mt-2 grid border border-[#D6DCE0]",existingAccountType?"grid-cols-1":"grid-cols-3")}>
+          {accountTypes.filter(type=>!existingAccountType || type.value===existingAccountType).map((type) => (
             <button
               key={type.value}
               type="button"

@@ -1,5 +1,6 @@
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { normalizePhoneNumber } from "@/lib/phone";
 
 export const runtime = "nodejs";
 
@@ -25,6 +26,9 @@ export async function POST(request: Request) {
     const { data: { user }, error: userError } = await supabase.auth.getUser(token);
     if (userError || !user) return Response.json({ error: "Not authenticated." }, { status: 401 });
 
+    const phone = field === "phone" ? normalizePhoneNumber(value) : null;
+    if (phone?.error) return Response.json({ error: phone.error }, { status: 400 });
+
     if (field === "password") {
       if (value.length < 8) return Response.json({ error: "Password must be at least 8 characters." }, { status: 400 });
       const { error } = await supabase.auth.admin.updateUserById(user.id, { password: value });
@@ -36,7 +40,7 @@ export async function POST(request: Request) {
       const updates = field === "fullName"
         ? { full_name: value || null, updated_at: new Date().toISOString() }
         : field === "phone"
-          ? { phone_number: value || null, updated_at: new Date().toISOString() }
+          ? { phone_number: phone!.value, updated_at: new Date().toISOString() }
           : { date_of_birth: value || null, updated_at: new Date().toISOString() };
       const { error } = await supabase.from("profiles").update(updates).eq("id", user.id);
       if (error) return Response.json({ error: error.message }, { status: 400 });

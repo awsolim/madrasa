@@ -3,6 +3,12 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      program_cycle_adjustments: {
+        Row: import("@/lib/finance/cycle-adjustment").CycleAdjustmentRecord;
+        Insert: Omit<import("@/lib/finance/cycle-adjustment").CycleAdjustmentRecord, "id" | "created_at" | "applied_at" | "provider_ref" | "lease_until" | "status"> & { status?: string };
+        Update: Partial<import("@/lib/finance/cycle-adjustment").CycleAdjustmentRecord>;
+        Relationships: [];
+      };
       enrollment_completion_reminders: {
         Row: { request_id: string; program_id: string; recipient_profile_id: string; actor_profile_id: string; attempt_id: string; attempted_at: string; sent_at: string | null; status: string };
         Insert: { request_id: string; program_id: string; recipient_profile_id: string; actor_profile_id: string; status: string };
@@ -211,6 +217,9 @@ export type Database = {
           assignment_id: string | null;
           teacher_profile_id: string | null;
           event_type: string;
+          departure_kind: string | null;
+          actor_profile_id: string | null;
+          actor_display_name: string | null;
           created_at: string;
         };
         Insert: Partial<Database["public"]["Tables"]["program_instructor_events"]["Row"]>;
@@ -798,6 +807,9 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      get_admin_notification_counts: { Args: { p_slug: string }; Returns: Json };
+      get_admin_notification_feed: { Args: { p_slug: string; p_filter?: string; p_before?: string; p_before_key?: string; p_limit?: number }; Returns: Json };
+      claim_cycle_adjustment: { Args: { p_id: string }; Returns: boolean };
       claim_enrollment_completion_reminder: { Args: { p_request_id: string; p_recipient_id: string; p_actor_id: string }; Returns: string | null };
       begin_subscription_payment_method_update: { Args: { p_subscription_id: string; p_actor_id: string }; Returns: string | null };
       claim_subscription_payment_method_update: { Args: { p_subscription_id: string; p_operation_id: string; p_session_id: string }; Returns: boolean };
@@ -992,6 +1004,10 @@ export type Database = {
       resign_program_instructor: {
         Args: { target_program_id: string };
         Returns: void;
+      };
+      remove_program_instructor: {
+        Args: { p_program_id: string; p_assignment_id: string; p_actor_profile_id: string; p_expected_teacher_id: string | null };
+        Returns: boolean;
       };
       mark_program_student_notes_seen: {
         Args: { note_ids: string[] };

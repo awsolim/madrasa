@@ -7,7 +7,7 @@ import { useWorkspacePathname as usePathname, useWorkspaceRouter as useRouter } 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import type { NavItem } from "@/components/layout/horizontal-nav";
-import { useStudentNotificationCounts, useTeacherNotificationCounts } from "@/hooks/use-notification-counts";
+import { useAdminNotificationCounts, useStudentNotificationCounts, useTeacherNotificationCounts } from "@/hooks/use-notification-counts";
 import { emptyUserAccess, getAccountLabel, type UserAccess } from "@/lib/authz";
 import {
   getCachedMosqueChrome,
@@ -25,6 +25,7 @@ import { isPublicClassesRoot, workspaceNavItems } from "@/lib/navigation-paths";
 import { ScheduleIcon } from "@/components/ui/schedule-icon";
 import { cn } from "@/lib/utils";
 import { canHaveProfilePhoto } from "@/lib/profile-images";
+import { SignInLink } from "@/components/auth/sign-in-link";
 
 export function DesktopSidebar({
   appName,
@@ -56,6 +57,7 @@ export function DesktopSidebar({
   const { totalCount: teacherTotalCount, actionRequired: teacherActionRequired } = useTeacherNotificationCounts(showTeacherBadges ? mosqueSlug : "");
   const inboxBadgeCount = showStudentBadges ? studentTotalCount : showTeacherBadges ? teacherTotalCount : 0;
   const inboxActionRequired = showStudentBadges ? studentActionRequired : showTeacherBadges ? teacherActionRequired : false;
+  const { unreadCount: masjidBadgeCount } = useAdminNotificationCounts(section === "admin" ? mosqueSlug : "");
 
   const visibleItems = useMemo(() => buildDesktopItems(section, mosqueSlug), [section, mosqueSlug]);
   const accountHref = accountHrefForSection(section, mosqueSlug);
@@ -97,7 +99,7 @@ export function DesktopSidebar({
         {visibleItems.map((item) => {
           const active = isNavItemActive(pathname, item);
           const isInboxItem = item.label === "Inbox" || item.label === "Announcements";
-          const badgeCount = isInboxItem ? inboxBadgeCount : 0;
+          const badgeCount = isInboxItem ? inboxBadgeCount : item.label === "Masjid" ? masjidBadgeCount : 0;
           const actionRequired = isInboxItem ? inboxActionRequired : false;
           const label = desktopLabel(item.label);
           const subItems = buildDesktopSubItems(label, section, mosqueSlug, accountHref);
@@ -327,14 +329,12 @@ function DesktopProfileLink({ mosqueSlug, accountHref }: { mosqueSlug: string; a
     );
   }
 
+  if (!session) return <SignInLink href={`/m/${mosqueSlug}/login`} />;
+
   return (
     <Link href={accountHref} className="flex min-h-16 items-center gap-3 rounded-3xl bg-[#F5F7F8] px-3 py-3 transition-colors hover:bg-[#EEF4F5]">
       {profileAvatarUrl && canHaveProfilePhoto(access.accountType) ? (
         <span className="h-11 w-11 shrink-0 rounded-full bg-cover bg-center" style={{ backgroundImage: `url("${profileAvatarUrl}")` }} aria-hidden />
-      ) : session === null ? (
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#E5F3EF] text-[var(--brand-green)]">
-          <GuestProfileIcon className="h-5 w-5" />
-        </span>
       ) : (
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#E5F3EF] text-sm font-semibold text-[var(--brand-green)]">
           {initials(displayName)}
@@ -346,15 +346,6 @@ function DesktopProfileLink({ mosqueSlug, accountHref }: { mosqueSlug: string; a
         <span className="block truncate text-xs text-[var(--text-muted)]">{label}</span>
       </span>
     </Link>
-  );
-}
-
-function GuestProfileIcon({ className = "h-5 w-5" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <circle cx="12" cy="8" r="3.2" />
-      <path d="M5.5 19c1-3.2 3.2-5 6.5-5s5.5 1.8 6.5 5" />
-    </svg>
   );
 }
 

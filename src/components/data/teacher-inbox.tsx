@@ -1,4 +1,5 @@
 "use client";
+import { instructorDepartureLabel } from "@/lib/programs/instructor-history";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -285,7 +286,7 @@ function TeacherInboxMessageDrawer({
           ) : item.kind === "instructor" ? (
             <p className="mt-3 text-sm leading-6 text-[#52616A]">
               {item.notification.instructor?.full_name?.trim() || item.notification.instructor?.email || "Instructor"}{" "}
-              {item.notification.event_type === "resigned" ? "resigned from" : "joined"} {item.notification.program?.title ?? "this class"}.
+              — {item.notification.event_type === "resigned" ? instructorDepartureLabel(item.notification) : "Joined"}. Class: {item.notification.program?.title ?? "this class"}.
             </p>
           ) : item.kind === "switch" ? (
             <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
@@ -475,6 +476,8 @@ export async function fetchTeacherInboxSnapshot(slug: string, selectedProgramId 
     assignment_id: event.assignment_id,
     teacher_profile_id: event.teacher_profile_id,
     event_type: event.event_type === "resigned" ? "resigned" : "joined",
+    departure_kind:event.departure_kind,
+    actor_display_name:event.actor_display_name,
     created_at: event.created_at,
     program: teacherPrograms.find((program) => program.id === event.program_id) ?? null,
     instructor: event.teacher_profile_id ? (instructorProfiles.find((profile) => profile.id === event.teacher_profile_id) as Profile | undefined) ?? null : null,
@@ -903,7 +906,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
           key,
           kind: "instructor" as const,
           title: instructorName,
-          subtitle: notification.event_type === "resigned" ? "Instructor resigned" : "Instructor joined",
+          subtitle: notification.event_type === "resigned" ? instructorDepartureLabel(notification) : "Instructor joined",
           meta: `${notification.program?.title ?? "Class"} · ${timeAgo(notification.created_at ?? "")}`,
           createdAt: notification.created_at ?? "",
           unread: !seenRequestIds.has(key),

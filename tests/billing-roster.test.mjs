@@ -7,17 +7,18 @@ import * as React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as monthHelpers from '../src/lib/finance/billing-month.ts';
+import {simpleBillingStatus} from '../src/lib/finance/simple-billing-status.ts';
 const recorded = {};
 vm.runInNewContext(ts.transpileModule(await fs.readFile(new URL('../src/lib/finance/recorded-billing-month.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: recorded, Date, require: () => monthHelpers });
 const code = ts.transpileModule(await fs.readFile(new URL('../src/components/data/billing-roster.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-function render({ filter, checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
+function render({ filter, view, checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
   let state = 0;
   const exports = {};
   class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [checkedAt])); } static now() { return Date.parse(checkedAt); } }
   vm.runInNewContext(code, { exports, Date: ClockDate, Intl, require: name => {
-    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? filter ?? initial : state === 2 ? selectedMonth : initial) };
+    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? filter ?? initial : state === 2 ? selectedMonth : initial === 'detailed' ? view ?? initial : initial) };
     if (name === 'react/jsx-runtime') return jsx;
     if (name.endsWith('/billing-month')) return monthHelpers;
     if (name.endsWith('/recorded-billing-month')) return recorded;
@@ -25,6 +26,7 @@ function render({ filter, checks = {}, error = null, data = true, applicants = [
     if (name.endsWith('/query-cache')) return { useCachedQuery: key => { assert.ok(key.endsWith(':' + selectedMonth)); return { data: data ? { checks, checkedAt, month: responseMonth } : undefined, error, refetch: async () => {} }; } };
     if (name.endsWith('/use-refresh-on-return')) return { useRefreshOnReturn() {} };
     if (name.endsWith('/payment-reminder-dialog')) return { PaymentReminderDialog: () => null };
+    if(name.endsWith('/simple-billing-status'))return{simpleBillingStatus};
     if (name.endsWith('/utils')) return { cn: (...items) => items.filter(Boolean).join(' ') };
     throw new Error(name);
   } });
@@ -117,4 +119,27 @@ test('dropdown offers class months and switching does not display another month�
 test('finance reminder action remains available when the only actionable recipients await enrollment',()=>{
  const html=render({filter:'attention',checks:{paid:checks.paid},applicants:[{request:{id:'approved'},student:{full_name:'Accepted Student'},parent:{full_name:'Parent'}}]});
  assert.match(html,/Send payment reminders/);assert.match(html,/Awaiting enrollment/);assert.doesNotMatch(html,/\$35\.00 unpaid/);
+});
+test('simple view lists all students with clear colors and status text, retaining reminders and month selection',()=>{
+ const html=render({view:'simple',checks,applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
+ assert.match(html,/Simple student payment list/);assert.match(html,/A Student With A Long Name/);assert.match(html,/>paid</);assert.match(html,/>unknown</);
+ assert.match(html,/>Not paid</);assert.match(html,/>Paid</);assert.match(html,/>Waived</);assert.match(html,/>Check</);assert.match(html,/>Not enrolled</);
+ assert.match(html,/border-\[#C43A31\]/);assert.match(html,/border-\[#21834C\]/);assert.match(html,/border-\[#B58122\]/);
+ assert.match(html,/Send payment reminders/);assert.match(html,/Billing month/);
+ assert.doesNotMatch(html,/Parent:|\$35\.00|Payment standing/);
+});
+test('simple view does not turn a failed check into unpaid or paid evidence',()=>{
+ const html=render({view:'simple',checks:{},data:false,error:'Connection failed'});
+ assert.match(html,/Couldn’t refresh payments/);assert.match(html,/>Check</);
+ assert.doesNotMatch(html,/>Not paid</);assert.doesNotMatch(html,/>Paid</);
+});
+test('simple status preserves waivers, annual coverage and uncertain evidence',()=>{
+ const base={group:'current',bills:[],checkedAt:'',explanation:''};
+ assert.equal(simpleBillingStatus({...base,label:'Waived'}).label,'Waived');
+ assert.equal(simpleBillingStatus({...base,label:'Paid externally'}).label,'Paid externally');
+ for(const label of ['Nothing due — bill adjusted','Free'])assert.equal(simpleBillingStatus({...base,label}).label,'No payment due');
+ for(const label of ['Paid in full','Covered by annual payment'])assert.equal(simpleBillingStatus({...base,label}).label,'Paid');
+ assert.equal(simpleBillingStatus({...base,label:'Next payment upcoming'}).label,'Not due yet');
+ assert.equal(simpleBillingStatus({...base,label:'Unknown result'}).label,'Check');
+ assert.equal(simpleBillingStatus({...base,group:'review',label:'Could not verify'}).label,'Check');
 });

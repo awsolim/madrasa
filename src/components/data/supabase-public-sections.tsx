@@ -1,6 +1,7 @@
 
 
 "use client";
+import { AdminNotifications } from "@/components/data/admin-notifications";
 
 import { AccountConnectionError } from "@/components/auth/account-connection-error";
 import { DeviceAccountSwitcher } from "@/components/auth/device-account-switcher";
@@ -52,7 +53,6 @@ import { FlatLink } from "@/components/ui/flat-button";
 import { useHideMobileChromeWhileMounted, useModalFocusTrap } from "@/hooks/use-modal-behavior";
 import { useDismissMenu } from "@/hooks/use-dismiss-menu";
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
-import { useStudentNotificationCounts, useTeacherNotificationCounts } from "@/hooks/use-notification-counts";
 import { ProgramWithdrawals, useProgramWithdrawals } from "@/components/data/program-withdrawals";
 import { getAccountLabel, loadUserAccessByMosqueSlug } from "@/lib/authz";
 import { getCachedMosqueChrome, getCachedProfileSummary, getCachedSessionSnapshot, getCachedUserAccess, loadCachedSession, loadCachedUserAccess, loadMosqueChrome, performClientLogout, setCachedProfileName, setCachedProfileSummary, subscribeCachedSession } from "@/lib/client-cache";
@@ -69,6 +69,8 @@ import type { Database, Json } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
 import { downloadStudentHistory } from "@/lib/student-history-export";
 import { monthlyCheckoutPlan } from "@/lib/stripe/billing-anchor";
+import { completeProfileHref } from "@/lib/profile-completion";
+import { instructorDepartureLabel } from "@/lib/programs/instructor-history";
 import { deriveLifecycleStatus, getApplicationButtonState, getProgramPrimaryCta, getProgramStatusBadges, isPubliclyListed, toProgramStatusFields, validateProgramStatusCombination, type ApplicationStatus as ProgramApplicationStatus, type LifecycleStatus as ProgramLifecycleStatus, type PublicationStatus as ProgramPublicationStatus, type ProgramStatusFields } from "@/lib/programs/status";
 import {
   dayFromSessionDate,
@@ -236,7 +238,7 @@ export async function callApplicationAction<T = Record<string, unknown>>(
   requestId: string,
   endpoint: ApplicationActionEndpoint,
   payload: Record<string, unknown>,
-): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+): Promise<{ ok: true; data: T } | { ok: false; error: string; code?: string }> {
   const token = await getCurrentAccessToken();
   if (!token) {
     return { ok: false, error: "Please sign in again to continue." };
@@ -247,9 +249,9 @@ export async function callApplicationAction<T = Record<string, unknown>>(
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify(payload),
   });
-  const result = (await response.json().catch(() => ({}))) as T & { error?: string };
+  const result = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
   if (!response.ok) {
-    return { ok: false, error: result.error ?? "Something went wrong." };
+    return { ok: false, error: result.error ?? "Something went wrong.", code: result.code };
   }
   invalidatePrivateSnapshots(`student-activity:${programId}:`);
   invalidatePrivateSnapshots("students:");
@@ -450,11 +452,9 @@ export function PublicMasjidData({ slug }: { slug: string }) {
 }
 
 export function StudentHomeData({ slug }: { slug: string }) {
-  const { programs, enrolledProgramIds, programOwnerLabels, programOwnerLabelsByTrackId, programTracksByProgramId, accountType, viewerProfiles, loading, enrollmentLoading, error } = useStudentPrograms(slug);
-  const { rows: applicationRows, loading: applicationsLoading } = useApplicantApplications(slug);
-  const { announcementCount, noteCount, requestCount, actionRequired } = useStudentNotificationCounts(slug);
+  const { programs, enrolledProgramIds, programOwnerLabels, programOwnerLabelsByTrackId, programTracksByProgramId, loading, enrollmentLoading, error } = useStudentPrograms(slug);
 
-  if (loading || enrollmentLoading || applicationsLoading) {
+  if (loading || enrollmentLoading) {
     return <QuietPageLoadingState layout="home" />;
   }
 
@@ -469,31 +469,13 @@ export function StudentHomeData({ slug }: { slug: string }) {
       scheduleTracks: programTracksByProgramId[program.id],
     }));
 
-  const hasActionRequired = actionRequired || applicationRows.some((row) => isApplicationActionRequired(getApplicationStatus(row.request)));
-  const hasAttention = announcementCount + noteCount > 0;
-
   return (
     <section className="space-y-5 bg-[var(--workspace)] p-4">
-      {hasActionRequired ? (
-        <HomeNotification
-          tone="active"
-          title="Action Required"
-          text="Your inbox contains notifications requiring immediate action."
-          href={`/m/${slug}/portal/announcements`}
-        />
-      ) : hasAttention || requestCount > 0 ? (
-        <HomeNotification
-          tone="active"
-          title="Attention"
-          text="Your inbox contains new messages."
-          href={`/m/${slug}/portal/announcements`}
-        />
-      ) : null}
       <HomeSectionTitle title="Upcoming" />
       {enrolledPrograms.length === 0 ? (
         <div className="rounded-2xl border border-[#E1E8EC] bg-white px-5 py-8 text-center">
           <p className="text-sm leading-6 text-[#6B747B]">Your class schedule will appear here once you’re enrolled.</p>
-          <Link href={`/m/${slug}/portal/classes?tab=browse`} className="mt-4 inline-flex min-h-10 items-center justify-center rounded-full bg-[#17624F] px-5 text-sm font-semibold !text-white hover:bg-[#104C3E]">Browse classes</Link>
+          <Link href={`/m/${slug}/portal/classes?tab=browse`} className="mt-4 inline-flex min-h-10 items-center justify-center rounded-md bg-[#17624F] px-5 text-sm font-semibold !text-white hover:bg-[#104C3E]">Browse classes</Link>
         </div>
       ) : (
         <HomeUpcomingRows programs={enrolledPrograms} ownerLabelsByProgramId={programOwnerLabels} ownerLabelsByTrackId={programOwnerLabelsByTrackId} />
@@ -864,6 +846,92 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
     }
   }
   const applicationDisabled = Boolean(applicationEligibilityMessage);
+  const registrationAction = (
+    isStudentPreview ? (
+      primaryCta.kind === "pill" ? (
+        <div
+          className={cn(
+            "mt-2 flex min-h-12 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold ring-1 md:w-auto md:px-10",
+            primaryCta.tone === "positive"
+              ? "bg-[#E8F7F2] text-[#17624F] ring-[#B9E4D7]"
+              : primaryCta.tone === "warning"
+                ? "bg-[#FFF7E6] text-[#8A5A00] ring-[#F3D28A]"
+                : "bg-[#F6F8F9] text-[#52616A] ring-[#DDE6EA]",
+          )}
+        >
+          {primaryCta.label}
+        </div>
+      ) : primaryCta.kind === "disabled" ? (
+        <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#F6F8F9] px-4 text-center text-sm font-semibold text-[#52616A] ring-1 ring-[#DDE6EA] md:w-auto md:px-10">
+          {primaryCta.label}
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled
+          className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#248B72] px-4 text-sm font-semibold text-white shadow-[0_10px_22px_rgba(36,139,114,0.24)] md:w-auto md:px-10"
+        >
+          {primaryCta.label}
+        </button>
+      )
+    ) : isTeacherContext || isStaffForProgram || accountType === "admin" ? (
+      <div className="mt-2">
+        <button
+          type="button"
+          onClick={() => void shareProgramLink(slug, program, setToast)}
+          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#17624F] px-4 text-sm font-semibold text-white shadow-[0_10px_22px_rgba(23,98,79,0.2)] md:w-auto md:px-10"
+        >
+          <ShareLinkIcon className="h-4 w-4" />
+          Share Class Link
+        </button>
+      </div>
+    ) : accountType === "teacher" ? (
+      <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#EEF6F8] px-4 text-sm font-semibold text-[#2F6F83] ring-1 ring-[#CFE2E8] md:w-auto md:px-10">
+        Teacher Account
+      </div>
+    ) : primaryCta.kind === "pill" ? (
+      <div
+        className={cn(
+          "mt-2 flex min-h-12 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold ring-1 md:w-auto md:px-10",
+          primaryCta.tone === "positive"
+            ? "bg-[#E8F7F2] text-[#17624F] ring-[#B9E4D7]"
+            : primaryCta.tone === "warning"
+              ? "bg-[#FFF7E6] text-[#8A5A00] ring-[#F3D28A]"
+              : "bg-[#F6F8F9] text-[#52616A] ring-[#DDE6EA]",
+        )}
+      >
+        {primaryCta.label}
+      </div>
+    ) : primaryCta.kind === "disabled" ? (
+      <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#F6F8F9] px-4 text-center text-sm font-semibold text-[#52616A] ring-1 ring-[#DDE6EA] md:w-auto md:px-10">
+        {primaryCta.label}
+      </div>
+    ) : applicationDisabled ? (
+      <div className="mt-2">
+        <button type="button" disabled className="flex min-h-12 w-full cursor-not-allowed items-center justify-center rounded-lg bg-[#DDE7E4] px-4 text-sm font-semibold text-[#6B747B] md:w-auto md:px-10">{primaryCta.label}</button>
+        {applicationEligibilityMessage ? <p className="mt-2 text-xs leading-5 text-[#8A5A12]">{applicationEligibilityMessage}</p> : null}
+      </div>
+    ) : (
+      <Link
+        href={primaryCta.href}
+        aria-disabled={applicationOpening}
+        onClick={(event) => {
+          if (applicationOpening) {
+            event.preventDefault();
+            return;
+          }
+          setApplicationOpening(true);
+        }}
+        className={cn(
+          "mt-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#248B72] px-4 text-sm font-semibold !text-white shadow-[0_10px_22px_rgba(36,139,114,0.24)] transition-[background-color,transform] hover:bg-[#17624F] active:scale-[0.98] active:bg-[#104B3C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F] md:w-auto md:px-10",
+          applicationOpening && "cursor-wait bg-[#17624F]",
+        )}
+      >
+        {applicationOpening ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/45 border-t-white" aria-hidden /> : null}
+        {applicationOpening ? "Opening application…" : primaryCta.label}
+      </Link>
+    )
+  );
 
   return (
     <div className="bg-[var(--workspace)] p-4">
@@ -892,6 +960,9 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
               <h1 className="text-2xl font-semibold leading-8 text-[#26323A]">{program.title}</h1>
               {descriptionText ? <p className="mt-2 text-sm leading-7 text-[#52616A]">{descriptionText}</p> : null}
             </div>
+            {isStudentPreview || (!isTeacherContext && !isStaffForProgram && accountType !== 'admin' && accountType !== 'teacher') ? (
+              <div className="border-t border-[#E6ECEF] pt-3">{registrationAction}</div>
+            ) : null}
           </div>
         </section>
 
@@ -987,90 +1058,7 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
              
 
               <div className="mt-4 border-t border-[#E6ECEF] pt-4">
-                {isStudentPreview ? (
-                  primaryCta.kind === "pill" ? (
-                    <div
-                      className={cn(
-                        "mt-2 flex min-h-12 w-full items-center justify-center rounded-full px-4 text-sm font-semibold ring-1 md:w-auto md:px-10",
-                        primaryCta.tone === "positive"
-                          ? "bg-[#E8F7F2] text-[#17624F] ring-[#B9E4D7]"
-                          : primaryCta.tone === "warning"
-                            ? "bg-[#FFF7E6] text-[#8A5A00] ring-[#F3D28A]"
-                            : "bg-[#F6F8F9] text-[#52616A] ring-[#DDE6EA]",
-                      )}
-                    >
-                      {primaryCta.label}
-                    </div>
-                  ) : primaryCta.kind === "disabled" ? (
-                    <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-full bg-[#F6F8F9] px-4 text-center text-sm font-semibold text-[#52616A] ring-1 ring-[#DDE6EA] md:w-auto md:px-10">
-                      {primaryCta.label}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      className="mt-2 flex min-h-12 w-full items-center justify-center rounded-full bg-[#248B72] px-4 text-sm font-semibold text-white shadow-[0_10px_22px_rgba(36,139,114,0.24)] md:w-auto md:px-10"
-                    >
-                      {primaryCta.label}
-                    </button>
-                  )
-                ) : isTeacherContext || isStaffForProgram || accountType === "admin" ? (
-                  <div className="mt-2">
-                    <button
-                      type="button"
-                      onClick={() => void shareProgramLink(slug, program, setToast)}
-                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#17624F] px-4 text-sm font-semibold text-white shadow-[0_10px_22px_rgba(23,98,79,0.2)] md:w-auto md:px-10"
-                    >
-                      <ShareLinkIcon className="h-4 w-4" />
-                      Share Class Link
-                    </button>
-                  </div>
-                ) : accountType === "teacher" ? (
-                  <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-full bg-[#EEF6F8] px-4 text-sm font-semibold text-[#2F6F83] ring-1 ring-[#CFE2E8] md:w-auto md:px-10">
-                    Teacher Account
-                  </div>
-                ) : primaryCta.kind === "pill" ? (
-                  <div
-                    className={cn(
-                      "mt-2 flex min-h-12 w-full items-center justify-center rounded-full px-4 text-sm font-semibold ring-1 md:w-auto md:px-10",
-                      primaryCta.tone === "positive"
-                        ? "bg-[#E8F7F2] text-[#17624F] ring-[#B9E4D7]"
-                        : primaryCta.tone === "warning"
-                          ? "bg-[#FFF7E6] text-[#8A5A00] ring-[#F3D28A]"
-                          : "bg-[#F6F8F9] text-[#52616A] ring-[#DDE6EA]",
-                    )}
-                  >
-                    {primaryCta.label}
-                  </div>
-                ) : primaryCta.kind === "disabled" ? (
-                  <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-full bg-[#F6F8F9] px-4 text-center text-sm font-semibold text-[#52616A] ring-1 ring-[#DDE6EA] md:w-auto md:px-10">
-                    {primaryCta.label}
-                  </div>
-                ) : applicationDisabled ? (
-                  <div className="mt-2">
-                    <button type="button" disabled className="flex min-h-12 w-full cursor-not-allowed items-center justify-center rounded-full bg-[#DDE7E4] px-4 text-sm font-semibold text-[#6B747B] md:w-auto md:px-10">{primaryCta.label}</button>
-                    {applicationEligibilityMessage ? <p className="mt-2 text-xs leading-5 text-[#8A5A12]">{applicationEligibilityMessage}</p> : null}
-                  </div>
-                ) : (
-                  <Link
-                    href={primaryCta.href}
-                    aria-disabled={applicationOpening}
-                    onClick={(event) => {
-                      if (applicationOpening) {
-                        event.preventDefault();
-                        return;
-                      }
-                      setApplicationOpening(true);
-                    }}
-                    className={cn(
-                      "mt-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#248B72] px-4 text-sm font-semibold !text-white shadow-[0_10px_22px_rgba(36,139,114,0.24)] transition-colors hover:bg-[#17624F] md:w-auto md:px-10",
-                      applicationOpening && "cursor-wait bg-[#17624F]",
-                    )}
-                  >
-                    {applicationOpening ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/45 border-t-white" aria-hidden /> : null}
-                    {applicationOpening ? "Opening application…" : primaryCta.label}
-                  </Link>
-                )}
+                {registrationAction}
               </div>
             </section>
 
@@ -1745,7 +1733,11 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
         body: JSON.stringify({ enrollmentRequestId: requestId }),
         signal: AbortSignal.timeout(25000),
       });
-      const result = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+      const result = (await response.json().catch(() => ({}))) as { url?: string; error?: string; code?: string };
+      if(result.code === "PROFILE_INCOMPLETE") {
+        router.push(completeProfileHref(slug,`/m/${slug}/registration/${requestId}`));
+        return;
+      }
       if (!response.ok || !result.url) {
         setActionError(result.error ?? "Could not start checkout.");
         return;
@@ -1767,6 +1759,10 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
     const result = await callApplicationAction(program.id, requestId, "confirm", {});
     if (!result.ok) {
       setConfirmBusy(false);
+      if(result.code === "PROFILE_INCOMPLETE") {
+        router.push(completeProfileHref(slug,`/m/${slug}/registration/${requestId}`));
+        return;
+      }
       setActionError(result.error);
       return;
     }
@@ -3025,6 +3021,7 @@ export function PortalAccountData({ slug }: { slug: string }) {
 
     if (field !== "password") {
       invalidateQueryPrefix("program-detail:");
+      invalidateQuery(`profile-completion:${profile.id}`);
     }
     setEditingField(null);
     setToast({ tone: "success", message: "Saved." });
@@ -4303,7 +4300,6 @@ export function TeacherScheduleData({ slug, programId }: { slug: string; program
 
 export function TeacherHomeData({ slug }: { slug: string }) {
   const { programs, currentUserId, loading, error } = useTeacherPrograms(slug);
-  const { totalCount: inboxItemCount, actionRequired: inboxActionRequired } = useTeacherNotificationCounts(currentUserId ? slug : "");
 
   if (loading) {
     return <QuietPageLoadingState layout="home" />;
@@ -4315,14 +4311,6 @@ export function TeacherHomeData({ slug }: { slug: string }) {
 
   return (
     <div className="space-y-4 bg-[var(--workspace)] p-4">
-      {inboxItemCount > 0 ? (
-        <HomeNotification
-          tone="active"
-          title={inboxActionRequired ? "Action required" : "Attention"}
-          text={inboxActionRequired ? "Your inbox contains messages that require an action from you." : "Your inbox contains unread messages."}
-          href={`/m/${slug}/teacher/inbox`}
-        />
-      ) : null}
       <HomeSectionTitle title="Upcoming" />
       {programs.length ? <HomeUpcomingRows programs={programs} canCancelSessions currentUserId={currentUserId} slug={slug} /> : <EmptyState title="No assigned classes" text="Your next class sessions will appear here." />}
     </div>
@@ -4414,7 +4402,6 @@ export function TeacherClassesData({ slug }: { slug: string }) {
       <div className="space-y-4 p-4">
         {tab === "mine" ? (
           <>
-          <div className="flex justify-end"><button type="button" onClick={() => setShowArchived((value) => !value)} className="min-h-10 rounded-full border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A]">{showArchived ? "Current" : "Archived"}</button></div>
           {visiblePrograms.length === 0 ? (
             <EmptyState title={showArchived ? "No archived classes" : "No assigned classes"} text={showArchived ? "Classes remain available here after they are ended and archived." : "Classes you direct or instruct will appear here."} />
           ) : (
@@ -4442,6 +4429,7 @@ export function TeacherClassesData({ slug }: { slug: string }) {
             </div>
           )}
             <TeacherWorkspaceTools slug={slug} mode="create" canCreateClass={canCreateClass} />
+            <div className="flex justify-end border-t border-[#D6DCE0] pt-4"><button type="button" onClick={() => setShowArchived((value) => !value)} className="press-feedback min-h-11 rounded-md border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A] focus-visible:outline-2">{showArchived ? "Current classes" : "Archived classes"}</button></div>
           </>
         ) : (
           <>
@@ -4489,7 +4477,6 @@ export function AdminClassesData({ slug }: { slug: string }) {
     <section className="space-y-4 bg-[var(--workspace)] p-4">
       <EditorToast toast={toast} onClose={() => setToast(null)} />
       <AdminMosqueSwitcher slug={slug} target="programs" />
-      <div className="flex justify-end"><button type="button" onClick={() => setShowArchived((value) => !value)} className="min-h-10 rounded-full border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A]">{showArchived ? "Current" : "Archived"}</button></div>
       {programs.filter((program) => !hiddenProgramIds.has(program.id) && (program.publication_status === "archived") === showArchived).length === 0 ? (
         <EmptyState title={showArchived ? "No archived classes" : "No classes yet"} text={showArchived ? "Ended and archived classes remain available here for reference." : "Classes created for this masjid will appear here."} />
       ) : (
@@ -4501,7 +4488,6 @@ export function AdminClassesData({ slug }: { slug: string }) {
               mosqueSlug={slug}
               role="director"
               basePath={`/m/${slug}/admin/programs`}
-              controlLabel="Admin Control"
               permissions={{ can_view_student_records: true, can_manage_enrollments: true, can_view_applications: true, can_decide_applications: true, can_edit_class: true, can_manage_finances: true, can_announce: true }}
               counts={programCounts[program.id]}
               onDeleted={() => {
@@ -4514,6 +4500,7 @@ export function AdminClassesData({ slug }: { slug: string }) {
         </div>
       )}
       <TeacherWorkspaceTools slug={slug} mode="create" canCreateClass={canCreateClass} createHref={`/m/${slug}/admin/programs/new`} />
+      <div className="flex justify-end border-t border-[#D6DCE0] pt-4"><button type="button" onClick={() => setShowArchived((value) => !value)} className="press-feedback min-h-11 rounded-md border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A] focus-visible:outline-2">{showArchived ? "Current classes" : "Archived classes"}</button></div>
     </section>
   );
 }
@@ -4624,6 +4611,7 @@ export function AdminMasjidData({ slug }: { slug: string }) {
           </div>
         </div>
       </article>
+      <AdminNotifications slug={slug} />
     </section>
   );
 }
@@ -10174,48 +10162,6 @@ function AudienceDetails({ age, gender }: { age: string; gender: string }) {
   );
 }
 
-function HomeNotification({
-  tone,
-  title,
-  text,
-  href,
-}: {
-  tone: "active" | "empty";
-  title: string;
-  text: string;
-  href?: string;
-}) {
-  if (tone === "empty") {
-    return (
-      <div className="px-5 py-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">{title}</h2>
-          <p className="mt-0.5 text-sm leading-5 text-[var(--text-secondary)]">{text}</p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="relative overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#E7FFF3_0%,#D4F3EA_52%,#BFE6F3_100%)] px-5 py-4 shadow-[0_14px_34px_rgba(38,50,58,0.08)]">
-      <div className="relative flex items-center gap-3">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/80 text-xl font-medium text-[var(--brand-green)]">
-          !
-        </div>
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">{title}</h2>
-          <p className="mt-0.5 text-sm leading-5 text-[var(--text-secondary)]">{text}</p>
-        </div>
-        {href ? (
-          <Link href={href} className="inline-flex min-h-10 shrink-0 items-center rounded-full bg-white px-4 text-sm font-semibold text-[var(--text-primary)] shadow-[0_10px_22px_rgba(38,50,58,0.12)] ring-1 ring-white/70">
-            Inbox
-          </Link>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 function NoteAddIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-[21px] w-[21px]" fill="none" aria-hidden>
@@ -10882,7 +10828,6 @@ function TeacherClassCard({
   mosqueSlug,
   role,
   basePath,
-  controlLabel,
   permissions,
   counts,
   onResigned,
@@ -10892,7 +10837,6 @@ function TeacherClassCard({
   mosqueSlug: string;
   role: TeacherProgramRole;
   basePath?: string;
-  controlLabel?: string;
   permissions?: InstructorPermissions;
   counts?: { students?: number; applications?: number; instructors?: number; pendingApplications?: number; pendingWithdrawals?: number };
   onResigned?: () => void;
@@ -10933,12 +10877,8 @@ function TeacherClassCard({
 
   return (
     <article className="relative overflow-hidden rounded-[22px] border border-[#CBD8DE] bg-white shadow-[0_16px_40px_rgba(38,50,58,0.09)]">
-      {isDirector && !archived ? <ClassCardActionMenu onDelete={() => setLifecycleOpen(true)} /> : null}
       <TransitionLink href={primaryHref} label={primaryLabel} onPointerEnter={warmPublicPage} onFocus={warmPublicPage} onTouchStart={warmPublicPage} className="relative block transition-opacity hover:opacity-95">
         <ProgramHero program={program} />
-        <span className={cn("absolute left-3 top-3 z-10 inline-flex min-h-7 items-center rounded-full bg-white/92 px-3 text-xs font-bold uppercase tracking-wide shadow-[0_6px_16px_rgba(38,50,58,0.18)] backdrop-blur", controlLabel ? "text-[#2F6077]" : isDirector ? "text-[#17624F]" : "text-[#2F6077]")}>
-          {controlLabel ?? (isDirector ? "Director" : "Instructor")}
-        </span>
       </TransitionLink>
       <div className="space-y-4 p-4">
         <div className="space-y-2">
@@ -10953,7 +10893,7 @@ function TeacherClassCard({
             {program.title}
           </TransitionLink>
           {program.access_ends_at ? <p className="text-xs leading-5 text-[#845A1E]">Billing stopped · Access ends {new Date(program.access_ends_at).toLocaleDateString("en-CA", { timeZone: program.schedule_timezone || "America/Edmonton" })}</p> : null}
-          {program.lifecycle_operation_id ? <p className="text-xs leading-5 text-[#A22F25]">Class update unfinished · Open Class lifecycle to continue</p> : null}
+          {program.lifecycle_operation_id ? <p className="text-xs leading-5 text-[#A22F25]">Class update unfinished · Open Class settings to continue</p> : null}
         </div>
         <AudienceDetails age={age} gender={gender} />
         {program.teacher && program.coverDirectorVisibility !== "hidden" ? (
@@ -10975,6 +10915,7 @@ function TeacherClassCard({
           {!closed && (isDirector || permissions?.can_announce) ? <TeacherActionLink href={`${classBasePath}/${program.id}/announcement`} icon={<MegaphoneIcon />} label="Make Announcement" /> : null}
           <TeacherActionLink href={attendanceHistoryHref(mosqueSlug, program.id, classBasePath)} icon={<AttendanceIcon />} label="Attendance History" />
           {!closed && !program.access_ends_at && !program.lifecycle_operation_id && (isDirector || permissions?.can_edit_class) ? <TeacherActionLink href={`${classBasePath}/${program.id}`} icon={<EditClassIcon />} label="Edit Class" /> : null}
+          {isDirector && !archived ? <TeacherActionButton icon={<ClassSettingsIcon />} label="Class settings" onClick={() => setLifecycleOpen(true)} /> : null}
           {!isDirector && !archived ? <TeacherActionButton icon={<XIcon />} label="Resign from Class" onClick={() => setResignOpen(true)} /> : null}
         </div>
       </div>
@@ -11043,41 +10984,11 @@ function TeacherActionButton({ icon, label, onClick }: { icon: ReactNode; label:
   );
 }
 
-function ClassCardActionMenu({ onDelete }: { onDelete: () => void }) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div className="absolute right-3 top-3 z-20">
-      <button
-        type="button"
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          setOpen((current) => !current);
-        }}
-        className={cn("flex h-10 w-10 items-center justify-center rounded-full border border-white/70 shadow-[0_10px_26px_rgba(38,50,58,0.16)] backdrop-blur", open ? "bg-[#26323A] text-white" : "bg-white/92 text-[#26323A] hover:bg-white")}
-        aria-label="Class actions"
-      >
-        <MoreVerticalIcon />
-      </button>
-      {open ? (
-        <div className="absolute right-0 top-12 w-44 rounded-[16px] border border-[#DDE5E9] bg-white p-1 text-sm shadow-[0_18px_44px_rgba(38,50,58,0.18)]">
-          <button
-            type="button"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              setOpen(false);
-              onDelete();
-            }}
-            className="flex min-h-10 w-full items-center rounded-[12px] px-3 text-left font-semibold text-[#C83F31] transition-colors hover:bg-[#FFF1EF]"
-          >
-            Class lifecycle
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
+function ClassSettingsIcon() {
+  return <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden>
+    <path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10" />
+    <circle cx="11" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="8" cy="18" r="2" />
+  </svg>;
 }
 
 function ConfirmInstructorResignModal({
@@ -11328,7 +11239,7 @@ function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slu
               type="button"
               disabled={!isActiveTeacher}
               onClick={() => setShowInviteInput(true)}
-              className="min-h-11 w-full rounded-full bg-white px-4 text-sm font-semibold text-[#17624F] shadow-[0_10px_22px_rgba(10,45,36,0.16)] disabled:opacity-60 md:w-auto md:px-10"
+              className="min-h-11 w-full rounded-md bg-white px-4 text-sm font-semibold text-[#17624F] shadow-[0_10px_22px_rgba(10,45,36,0.16)] disabled:opacity-60 md:w-auto md:px-10"
             >
               Enter Code
             </button>
@@ -11371,7 +11282,7 @@ function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slu
                 <button
                   type="button"
                   onClick={() => void pasteInviteCode()}
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white/16 text-white ring-1 ring-white/20 transition-colors hover:bg-white/24"
+                  className="flex h-11 w-11 items-center justify-center rounded-md bg-white/16 text-white ring-1 ring-white/20 transition-colors hover:bg-white/24"
                   aria-label="Paste instructor code"
                 >
                   <ClipboardIcon />
@@ -11382,7 +11293,7 @@ function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slu
                     setInviteCode("");
                     setShowInviteInput(false);
                   }}
-                  className="min-h-11 rounded-full bg-white/16 px-4 text-sm font-semibold text-white ring-1 ring-white/20"
+                  className="min-h-11 rounded-md bg-white/16 px-4 text-sm font-semibold text-white ring-1 ring-white/20"
                 >
                   Cancel
                 </button>
@@ -11394,17 +11305,17 @@ function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slu
                   ) : invitePreviewError ? (
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-semibold text-[#C84B3E]">{invitePreviewError}</p>
-                      <button type="button" onClick={() => setInviteCode("")} className="min-h-9 rounded-full bg-[#EEF3F5] px-3 text-xs font-semibold text-[#52616A]">Clear</button>
+                      <button type="button" onClick={() => setInviteCode("")} className="min-h-9 rounded-md bg-[#EEF3F5] px-3 text-xs font-semibold text-[#52616A]">Clear</button>
                     </div>
                   ) : invitePreview ? (
                     <>
                       <p className="text-sm font-semibold text-[#26323A]">{invitePreview.title}</p>
                       <p className="mt-1 text-xs font-medium text-[#6B747B]">Directed by {invitePreview.directorName}</p>
                       <div className="mt-4 grid grid-cols-2 gap-2">
-                        <button type="button" onClick={() => setInviteCode("")} className="min-h-10 rounded-full bg-[#EEF3F5] px-3 text-sm font-semibold text-[#52616A]">
+                        <button type="button" onClick={() => setInviteCode("")} className="min-h-10 rounded-md bg-[#EEF3F5] px-3 text-sm font-semibold text-[#52616A]">
                           Not this class
                         </button>
-                        <button type="button" disabled={busy || !isActiveTeacher} onClick={() => void claimInviteCode()} className="min-h-10 rounded-full bg-[#17624F] px-3 text-sm font-semibold text-white disabled:opacity-50">
+                        <button type="button" disabled={busy || !isActiveTeacher} onClick={() => void claimInviteCode()} className="min-h-10 rounded-md bg-[#17624F] px-3 text-sm font-semibold text-white disabled:opacity-50">
                           {busy ? "Joining..." : "Join Class"}
                         </button>
                       </div>
@@ -11412,7 +11323,7 @@ function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slu
                   ) : (
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-semibold text-[#C84B3E]">No class found for this code.</p>
-                      <button type="button" onClick={() => setInviteCode("")} className="min-h-9 rounded-full bg-[#EEF3F5] px-3 text-xs font-semibold text-[#52616A]">Clear</button>
+                      <button type="button" onClick={() => setInviteCode("")} className="min-h-9 rounded-md bg-[#EEF3F5] px-3 text-xs font-semibold text-[#52616A]">Clear</button>
                     </div>
                   )}
                 </div>
@@ -11713,6 +11624,9 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
   const [busy, setBusy] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
+  const [staffAction,setStaffAction]=useState<{kind:"instructor"|"invite"|"history";id:string;teacherId:string|null;name:string}|null>(null);
+  const [staffActionError,setStaffActionError]=useState<string|null>(null);
+
   // One RPC call instead of [director-check+assignments+inactive-events] -> profiles, as two
   // sequential stages. Reuses the existing is_program_director() function server-side.
   async function loadStaff() {
@@ -11743,9 +11657,10 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
     setInactiveInstructors(inactiveEvents.filter((event) => event.teacher_profile_id && !activeProfileIds.has(event.teacher_profile_id)).map((event) => ({ ...event, profile: profiles.find((profile) => profile.id === event.teacher_profile_id) ?? null })));
   }
 
-  async function generateInstructorCode() {
+  async function generateInstructorCode(permissions: InstructorPermissions) {
     setBusy(true);
     setMessage(null);
+    try {
     const supabase = createSupabaseBrowserClient();
     const code = generateInviteCode();
     const { error: insertError } = await supabase.from("program_teachers").insert({
@@ -11754,15 +11669,18 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
       role: "instructor",
       invite_code: code,
       invite_code_created_at: new Date().toISOString(),
+      ...permissions,
+      can_send_direct_invitations:false,
     });
-    setBusy(false);
     if (insertError) {
       setMessage(insertError.message);
-      return;
+      throw new Error(insertError.message);
     }
     setLatestInviteCode(code);
     setMessage("Instructor code generated.");
     await loadStaff();
+    return true;
+    } finally {setBusy(false);}
   }
 
   async function copyInviteCode(code: string | null) {
@@ -11784,6 +11702,7 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
       .from("program_teachers")
       .update(update)
       .eq("id", assignmentId)
+      .eq("program_id",program.id)
       .eq("role", "instructor")
       .select("id")
       .maybeSingle();
@@ -11796,31 +11715,38 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
     return true;
   }
 
-  async function removeInstructor(assignmentId: string) {
+  async function removeInstructor(assignmentId: string,expectedTeacherId:string|null) {
     setBusy(true);
     setMessage(null);
+    try {
     const token = await getCurrentAccessToken();
-    const response = token ? await fetch(`/api/programs/${program.id}/instructors/${assignmentId}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }) : null;
-    setBusy(false);
+    const response = token ? await fetch(`/api/programs/${program.id}/instructors/${assignmentId}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}`,"Content-Type":"application/json" },body:JSON.stringify({confirmed:true,expectedTeacherId}) }) : null;
     if (!response?.ok) {
       const result = response ? await response.json().catch(() => ({})) as { error?: string } : {};
-      setMessage(result.error ?? "Could not remove instructor.");
-      return;
+      setStaffActionError(result.error ?? "Could not remove instructor.");
+      return false;
     }
+    if(staffAction?.kind==="invite" && staffAction.name===latestInviteCode)setLatestInviteCode(null);
     await loadStaff();
+    return true;
+    } catch { setStaffActionError("Could not reach the server. Refresh to check the instructor list before trying again.");return false; }
+    finally {setBusy(false);}
   }
 
   async function clearInactiveInstructor(eventId: string) {
     setBusy(true);
+    try {
     const token = await getCurrentAccessToken();
     const response = token ? await fetch(`/api/programs/${program.id}/instructors/history/${eventId}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }) : null;
-    setBusy(false);
     if (!response?.ok) {
       const result = response ? await response.json().catch(() => ({})) as { error?: string } : {};
-      setMessage(result.error ?? "Could not clear inactive instructor.");
-      return;
+      setStaffActionError(result.error ?? "Could not clear inactive instructor.");
+      return false;
     }
     await loadStaff();
+    return true;
+    } catch {setStaffActionError("Could not clear this history entry. Refresh and try again.");return false;}
+    finally {setBusy(false);}
   }
 
   if (!isDirector) {
@@ -11834,6 +11760,13 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
   return (
     <section className="space-y-6 bg-white px-4 pb-24 pt-4">
       <EditorToast toast={toast} onClose={() => setToast(null)} />
+      {staffAction ? <ConfirmModal tone="danger"
+        title={staffAction.kind==="instructor"?`Remove ${staffAction.name}?`:staffAction.kind==="invite"?"Revoke this invitation?":"Clear this history entry?"}
+        text={staffAction.kind==="instructor"?`They will lose instructor access to ${program.title}. To rejoin, they will need a new invitation code.`:staffAction.kind==="invite"?"This code will no longer work. Anyone who needs to join will need a new code.":"This clears the departure record from the list. It does not restore instructor access."}
+        confirmLabel={staffAction.kind==="instructor"?"Remove instructor":staffAction.kind==="invite"?"Revoke invitation":"Clear entry"}
+        error={staffActionError} onCancel={()=>{if(!busy){setStaffAction(null);setStaffActionError(null);}}}
+        onConfirm={async()=>{const ok=staffAction.kind==="history"?await clearInactiveInstructor(staffAction.id):await removeInstructor(staffAction.id,staffAction.teacherId);if(ok){setStaffAction(null);setStaffActionError(null);}}}
+      /> : null}
       <div className="rounded-[30px] bg-[#17624F] p-5 text-white shadow-[0_18px_40px_rgba(23,98,79,0.24)]">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold leading-6">Invite An Instructor</h2>
@@ -11853,14 +11786,7 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
         </div>
 
         <div className="mt-5 grid grid-cols-[1fr_auto] gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={generateInstructorCode}
-            className="min-h-11 rounded-full bg-white px-4 text-sm font-semibold text-[#17624F] shadow-[0_10px_22px_rgba(10,45,36,0.16)] disabled:opacity-60"
-          >
-            New Code
-          </button>
+          <InstructorPermissionEditor creation assignment={{id:"new-invitation",...defaultInstructorPermissions}} instructorName={program.title} onSave={generateInstructorCode} />
           <button
             type="button"
             disabled={!featuredCode}
@@ -11889,7 +11815,7 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
                     <p className="truncate font-semibold text-[#26323A]">{assignment.profile?.full_name || assignment.profile?.email || "Assigned instructor"}</p>
                     <p className="truncate text-sm text-[#6B747B]">{assignment.profile?.email || (assignment.teacher_profile_id ? "Profile hidden until permissions are applied" : "Instructor")}</p>
                   </div>
-                  <button type="button" disabled={busy} onClick={() => void removeInstructor(assignment.id)} className="min-h-9 shrink-0 rounded-full px-3 text-sm font-semibold text-[#C83F31] disabled:opacity-60">
+                  <button type="button" disabled={busy} onClick={() => {setStaffActionError(null);setStaffAction({kind:"instructor",id:assignment.id,teacherId:assignment.teacher_profile_id,name:assignment.profile?.full_name || assignment.profile?.email || "this instructor"});}} className="press-feedback min-h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-[#C83F31] focus-visible:outline-2 disabled:opacity-60">
                     Remove
                   </button>
                 </div>
@@ -11911,7 +11837,8 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
         {unusedCodes.length ? (
           <div className="divide-y divide-[#EEF2F4]">
             {unusedCodes.map((assignment) => (
-              <div key={assignment.id} className="flex items-center justify-between gap-3 py-3">
+              <div key={assignment.id} className="py-3">
+                <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate font-semibold tracking-[0.12em] text-[#26323A]">{assignment.invite_code}</p>
                   <p className="mt-0.5 text-sm text-[#7B858C]">Code not claimed yet</p>
@@ -11928,10 +11855,12 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
                   >
                     {assignment.invite_code && copiedCode === assignment.invite_code ? <CheckIcon /> : <CopyIcon />}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => void removeInstructor(assignment.id)} className="min-h-9 rounded-full px-3 text-sm font-semibold text-[#C83F31] disabled:opacity-60">
-                    Clear permanently
+                  <button type="button" disabled={busy} onClick={() => {setStaffActionError(null);setStaffAction({kind:"invite",id:assignment.id,teacherId:null,name:assignment.invite_code || "Invitation"});}} className="press-feedback min-h-11 rounded-full px-3 text-sm font-semibold text-[#C83F31] focus-visible:outline-2 disabled:opacity-60">
+                    Revoke
                   </button>
                 </div>
+                </div>
+                <InstructorPermissionEditor assignment={assignment} instructorName={`Invitation ${assignment.invite_code}`} onSave={update=>saveInstructorPermissions(assignment.id,update)} />
               </div>
             ))}
           </div>
@@ -11942,7 +11871,7 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
 
       <section className="space-y-2">
         <h2 className="px-1 text-lg font-semibold text-[#26323A]">Inactive Instructors</h2>
-        {inactiveInstructors.length ? <div className="divide-y divide-[#EEF2F4]">{inactiveInstructors.map((event) => <div key={event.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate font-semibold text-[#26323A]">{event.profile?.full_name || event.profile?.email || "Former instructor"}</p><p className="text-xs text-[#7B858C]">Inactive since {formatFinanceDate(event.created_at)}</p></div><button type="button" disabled={busy} onClick={() => void clearInactiveInstructor(event.id)} className="shrink-0 text-xs font-semibold text-[#52616A] disabled:opacity-50">Clear permanently</button></div>)}</div> : <MiniEmpty text="No inactive instructors." />}
+        {inactiveInstructors.length ? <div className="divide-y divide-[#EEF2F4]">{inactiveInstructors.map((event) => <div key={event.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate font-semibold text-[#26323A]">{event.profile?.full_name || event.profile?.email || "Former instructor"}</p><p className="text-xs text-[#7B858C]">{instructorDepartureLabel(event)} · {formatFinanceDate(event.created_at)}</p></div><button type="button" disabled={busy} onClick={() => {setStaffActionError(null);setStaffAction({kind:"history",id:event.id,teacherId:event.teacher_profile_id,name:event.profile?.full_name || "Former instructor"});}} className="press-feedback min-h-11 shrink-0 text-xs font-semibold text-[#52616A] focus-visible:outline-2 disabled:opacity-50">Clear entry</button></div>)}</div> : <MiniEmpty text="No inactive instructors." />}
       </section>
     </section>
   );
@@ -11950,7 +11879,7 @@ function ProgramTeacherStaffTools({ program, initialSnapshot }: { program: Progr
 
 type InstructorPermissions = Pick<ProgramTeacher, "can_view_student_records" | "can_manage_enrollments" | "can_view_applications" | "can_decide_applications" | "can_edit_class" | "can_manage_finances" | "can_announce">;
 
-function instructorPermissions(assignment: ProgramTeacher): InstructorPermissions {
+function instructorPermissions(assignment: InstructorPermissions): InstructorPermissions {
   return {
     can_view_student_records: assignment.can_view_student_records,
     can_manage_enrollments: assignment.can_manage_enrollments,
@@ -11962,11 +11891,14 @@ function instructorPermissions(assignment: ProgramTeacher): InstructorPermission
   };
 }
 
-function InstructorPermissionEditor({ assignment, instructorName, onSave }: { assignment: ProgramTeacher; instructorName: string; onSave: (update: InstructorPermissions) => Promise<boolean> }) {
+const defaultInstructorPermissions: InstructorPermissions = {can_view_student_records:false,can_manage_enrollments:false,can_view_applications:false,can_decide_applications:false,can_edit_class:false,can_manage_finances:false,can_announce:false};
+
+function InstructorPermissionEditor({ assignment, instructorName, onSave, creation=false }: { assignment: InstructorPermissions & {id:string}; instructorName: string; onSave: (update: InstructorPermissions) => Promise<boolean>; creation?:boolean }) {
   const [saved, setSaved] = useState(() => instructorPermissions(assignment));
   const [draft, setDraft] = useState(() => instructorPermissions(assignment));
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  const [saveError,setSaveError]=useState<string|null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const fields: Array<{ key: keyof InstructorPermissions; label: string; detail: string }> = [
     { key: "can_view_student_records", label: "View student records", detail: "See contact, parent, and student history details" },
@@ -11990,21 +11922,24 @@ function InstructorPermissionEditor({ assignment, instructorName, onSave }: { as
 
   async function save() {
     setBusy(true);
+    setSaveError(null);
+    try {
     const next = { ...draft, can_view_applications: draft.can_view_applications || draft.can_decide_applications };
     const ok = await onSave(next);
-    setBusy(false);
     if (ok) {
-      setSaved(next);
-      setDraft(next);
+      setSaved(creation?defaultInstructorPermissions:next);
+      setDraft(creation?defaultInstructorPermissions:next);
       setOpen(false);
-    }
+    } else setSaveError("The permissions were not saved. Please try again.");
+    } catch(error) {setSaveError(friendlyErrorMessage(error,"Could not save this invitation."));}
+    finally {setBusy(false);}
   }
 
   return (
-    <div className="mt-3 flex items-center justify-between gap-3 border-t border-[#EEF2F4] pt-3">
-      <p className="text-xs text-[#6B747B]">{enabledCount} of {fields.length} permissions enabled</p>
-      <button type="button" onClick={() => setOpen(true)} className="min-h-9 rounded-full border border-[#D6E1DD] px-3 text-sm font-semibold text-[#17624F] transition hover:bg-[#F2F7F5]">
-        Permissions
+    <div className={creation?"min-w-0":"mt-3 flex items-center justify-between gap-3 border-t border-[#EEF2F4] pt-3"}>
+      {!creation?<p className="text-xs text-[#6B747B]">{enabledCount} of {fields.length} permissions enabled</p>:null}
+      <button type="button" disabled={busy} onClick={() => {setSaveError(null);setOpen(true);}} className={cn("press-feedback min-h-11 rounded-md px-3 text-sm font-semibold text-[#17624F] focus-visible:outline-2 focus-visible:outline-offset-2",creation?"w-full bg-white":"border border-[#D6E1DD] hover:bg-[#F2F7F5]")}>
+        {creation?"New invitation":"Permissions"}
       </button>
       {open && typeof document !== "undefined" ? createPortal(
         <div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-[#26323A]/40 px-4 py-[max(20px,env(safe-area-inset-top))] backdrop-blur-sm" onMouseDown={(event) => {
@@ -12016,17 +11951,17 @@ function InstructorPermissionEditor({ assignment, instructorName, onSave }: { as
           <div ref={modalRef} role="dialog" aria-modal="true" aria-labelledby={`permissions-${assignment.id}`} tabIndex={-1} className="flex max-h-[min(720px,calc(100svh-40px))] w-full max-w-md flex-col overflow-hidden rounded-[24px] bg-white text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.24)] outline-none">
             <div className="flex items-start justify-between gap-4 border-b border-[#E8EDEF] px-5 py-4">
               <div className="min-w-0">
-                <h2 id={`permissions-${assignment.id}`} className="text-lg font-semibold">Permissions</h2>
+                <h2 id={`permissions-${assignment.id}`} className="text-lg font-semibold">{creation?"Invite an instructor":"Permissions"}</h2>
                 <p className="mt-0.5 truncate text-sm text-[#6B747B]">{instructorName}</p>
               </div>
-              <button type="button" disabled={busy} onClick={() => { setDraft(saved); setOpen(false); }} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F1F5F6] text-[#52616A] disabled:opacity-50" aria-label="Close permissions">
+              <button type="button" disabled={busy} onClick={() => { setDraft(saved); setOpen(false); }} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#F1F5F6] text-[#52616A] disabled:opacity-50" aria-label="Close permissions">
                 <XIcon />
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5">
               <div className="flex items-center justify-end gap-1 border-b border-[#E8EDEF] py-2">
-                <button type="button" disabled={busy || allEnabled} onClick={() => setDraft(Object.fromEntries(fields.map(({ key }) => [key, true])) as InstructorPermissions)} className="min-h-8 rounded-full px-3 text-xs font-semibold text-[#17624F] hover:bg-[#F2F7F5] disabled:opacity-40">All</button>
-                <button type="button" disabled={busy || noneEnabled} onClick={() => setDraft(Object.fromEntries(fields.map(({ key }) => [key, false])) as InstructorPermissions)} className="min-h-8 rounded-full px-3 text-xs font-semibold text-[#52616A] hover:bg-[#F3F6F8] disabled:opacity-40">None</button>
+                <button type="button" disabled={busy || allEnabled} onClick={() => setDraft(Object.fromEntries(fields.map(({ key }) => [key, true])) as InstructorPermissions)} className="min-h-8 rounded-md px-3 text-xs font-semibold text-[#17624F] hover:bg-[#F2F7F5] disabled:opacity-40">All</button>
+                <button type="button" disabled={busy || noneEnabled} onClick={() => setDraft(Object.fromEntries(fields.map(({ key }) => [key, false])) as InstructorPermissions)} className="min-h-8 rounded-md px-3 text-xs font-semibold text-[#52616A] hover:bg-[#F3F6F8] disabled:opacity-40">None</button>
               </div>
               <div className="divide-y divide-[#E8EDEF]">
                 {fields.map(({ key, label, detail }) => (
@@ -12038,8 +11973,9 @@ function InstructorPermissionEditor({ assignment, instructorName, onSave }: { as
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-[#E8EDEF] px-5 py-4">
+              {saveError?<p role="alert" className="mr-auto text-sm text-[#B42318]">{saveError}</p>:null}
               <button type="button" disabled={busy} onClick={() => { setDraft(saved); setOpen(false); }} className="min-h-10 px-3 text-sm font-semibold text-[#52616A] disabled:opacity-50">Cancel</button>
-              <button type="button" disabled={busy || !changed} onClick={() => void save()} className="min-h-10 rounded-[9px] bg-[#17624F] px-5 text-sm font-semibold text-white disabled:opacity-45">{busy ? "Saving…" : "Save"}</button>
+              <button type="button" disabled={busy || (!creation && !changed)} onClick={() => void save()} className="press-feedback min-h-11 shrink-0 rounded-[9px] bg-[#17624F] px-5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-45">{busy ? "Saving…" : creation?"Generate code":"Save"}</button>
             </div>
           </div>
         </div>,

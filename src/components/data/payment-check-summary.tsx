@@ -21,6 +21,7 @@ export function PaymentCheckSummary({ standing, loading, error, timeZone, onRefr
         <p className="mt-0.5 text-xs leading-5">{paymentPeriod(bill.periodStart, bill.periodEnd, timeZone)}<br />Due {stamp(bill.dueAt)}</p>
       </div>)}</div> : <p>{standing.check.group === "current" ? "No overdue payments." : "Payment needs review."}</p>}
       {bills.length ? <p className="text-xs">Ask the payer to resolve the payment. Send a reminder from Actions.</p> : null}
+      {standing.adjustments?.map((adjustment,index) => <p key={index} className={adjustment.status === "scheduled" ? "text-[#17624F]" : "text-[#845A1E]"}>{new Date(`${adjustment.month}-15T12:00:00Z`).toLocaleDateString("en-CA", { timeZone, month: "long", year: "numeric" })}: {adjustment.status === "scheduled" ? "one-payment waiver scheduled" : "payment adjustment needs confirmation"}.</p>)}
       <details className="pt-1">
         <summary className="w-fit cursor-pointer py-1 text-xs font-medium text-[#52616A] underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-[#17624F]">Details</summary>
         <div className="mt-2 space-y-3 text-xs leading-5">

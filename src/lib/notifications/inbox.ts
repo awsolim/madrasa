@@ -15,6 +15,8 @@ export type InstructorLifecycleNotification = {
   assignment_id: string | null;
   teacher_profile_id: string | null;
   event_type: "joined" | "resigned";
+  departure_kind?: string | null;
+  actor_display_name?: string | null;
   created_at: string | null;
   program?: Program | null;
   instructor?: Profile | null;

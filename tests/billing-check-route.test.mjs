@@ -28,6 +28,7 @@ function route({ user = 'director', permitted = true, failRead = false, failStud
     if (name.endsWith('/supabase/service')) return { createSupabaseServiceClient: () => db };
     if (name.endsWith('/stripe/server')) return { getStripe: () => ({}), shouldUseStripeConnect: () => true };
     if (name.endsWith('/finance/billing-month')) return monthHelpers;
+    if (name.endsWith('/finance/cycle-adjustment-server')) return {readCycleAdjustments:async()=>[]};
     if (name.endsWith('/finance/check-stripe-billing')) return { checkStripeBilling: async (_stripe, sub, options, _deadline, month) => {
       calls.push(['stripe', sub, options.stripeAccount, month?.value]);
       if (failStudent && sub === 'sub_b') throw new Error('Stripe timeout');

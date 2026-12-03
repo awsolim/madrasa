@@ -52,6 +52,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
         .eq("program_id", programId)
         .eq("teacher_profile_id", user.id)
         .eq("event_type", "resigned")
+        .eq("departure_kind","resigned")
+        .eq("actor_profile_id",user.id)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();

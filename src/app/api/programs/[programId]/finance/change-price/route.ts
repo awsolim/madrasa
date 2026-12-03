@@ -2,8 +2,10 @@ import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { getCheckoutOrigin, getPortalReturnPath } from "@/lib/stripe/checkout-url";
 import { isActiveStripeSubscriptionStatus } from "@/lib/stripe/subscriptions";
 import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from "@/lib/stripe/billing-anchor";
+import { enrollmentProfileFields, hasCompleteEnrollmentProfile } from "@/lib/profile-completion";
 import { requireProgramFinanceAccess } from "@/lib/finance/auth";
 import { recordFinanceAuditEvent } from "@/lib/finance/audit";
+import { readCycleAdjustments } from "@/lib/finance/cycle-adjustment-server";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
 
@@ -48,6 +50,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (!access.ok) {
       return Response.json({ error: access.error }, { status: access.status });
     }
+    const exceptions = await readCycleAdjustments(supabase, programId, body.studentProfileId);
+    if (exceptions.some(e => e.target === "next" && ["scheduled", "processing"].includes(e.status))) return Response.json({ error: "A one-payment waiver is pending. Review it before changing the payment plan." }, { status: 409 });
 
     const { data: program, error: programError } = await supabase.from("programs").select("*").eq("id", programId).maybeSingle();
     if (programError || !program) {
@@ -99,6 +103,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       ? await supabase.from("profiles").select("full_name, email").eq("id", parentProfileId).maybeSingle()
       : { data: null };
     const enrollmentRequestId = existingSubscription?.enrollment_request_id ?? fallbackRequest?.id ?? null;
+    if(!hasActiveSubscription) {
+      const payer=await supabase.from("profiles").select(enrollmentProfileFields).eq("id",parentProfileId ?? body.studentProfileId).maybeSingle();
+      if(payer.error)throw payer.error;
+      if(!hasCompleteEnrollmentProfile(payer.data))return Response.json({error:"The student or parent must finish their profile before a new checkout link can be created.",code:"PROFILE_INCOMPLETE"},{status:409});
+    }
 
     const stripeRequestOptions = shouldUseStripeConnect() && mosque.stripe_account_id ? { stripeAccount: mosque.stripe_account_id } : undefined;
     const stripe = getStripe();

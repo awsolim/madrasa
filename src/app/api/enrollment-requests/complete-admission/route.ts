@@ -5,6 +5,7 @@ import { getTenantAppUrl } from "@/lib/email/resend";
 import { sendProfileNotificationEmails } from "@/lib/email/notifications";
 import { logServerError } from "@/lib/monitoring/log-error";
 import { activateEnrollmentForRequest } from "@/lib/programs/enrollment-activation";
+import { enrollmentProfileFields, hasCompleteEnrollmentProfile } from "@/lib/profile-completion";
 
 export const runtime = "nodejs";
 
@@ -53,6 +54,10 @@ export async function POST(request: Request) {
     if (enrollmentRequest.status !== "approved" || !enrollmentRequest.payment_bypassed) {
       return Response.json({ error: "This admission is not approved for payment bypass." }, { status: 409 });
     }
+    if(enrollmentRequest.admission_completed_at)return Response.json({ok:true});
+    const profile = await supabase.from("profiles").select(enrollmentProfileFields).eq("id",user.id).maybeSingle();
+    if(profile.error)throw profile.error;
+    if(!hasCompleteEnrollmentProfile(profile.data))return Response.json({error:"Finish your profile before completing registration.",code:"PROFILE_INCOMPLETE"},{status:409});
 
     await activateEnrollmentForRequest(supabase, {
       enrollmentRequestId: enrollmentRequest.id,
