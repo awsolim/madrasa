@@ -13,12 +13,12 @@ vm.runInNewContext(ts.transpileModule(await fs.readFile(new URL('../src/lib/fina
 const code = ts.transpileModule(await fs.readFile(new URL('../src/components/data/billing-roster.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-function render({ filter, view = 'detailed', checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
+function render({ filter, simpleFilter = 'all', view = 'detailed', checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
   let state = 0;
   const exports = {};
   class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [checkedAt])); } static now() { return Date.parse(checkedAt); } }
   vm.runInNewContext(code, { exports, Date: ClockDate, Intl, require: name => {
-    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? filter ?? initial : state === 2 ? selectedMonth : initial === 'simple' ? view ?? initial : initial) };
+    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? filter ?? initial : state === 2 ? selectedMonth : initial === 'all' ? simpleFilter : initial === 'simple' ? view ?? initial : initial) };
     if (name === 'react/jsx-runtime') return jsx;
     if (name.endsWith('/billing-month')) return monthHelpers;
     if (name.endsWith('/recorded-billing-month')) return recorded;
@@ -150,4 +150,24 @@ test('simple header counts match the row colors and preserve uncertainty and awa
  assert.match(html,/>2<\/strong> In order/);assert.match(html,/>1<\/strong> Not paid/);assert.match(html,/>1<\/strong> Check/);assert.match(html,/>1<\/strong> Not enrolled/);
  assert.match(html,/aria-label="Billing month"[^>]*rounded-md border/);
  assert.doesNotMatch(render({view:'simple',data:false}),/Monthly payment totals/);
+});
+test('simple count filters split paid, unpaid, uncertain and unenrolled students without changing totals',()=>{
+ const applicants=[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}];
+ const expected={all:['A Student With A Long Name','paid','unknown','waived','Accepted Applicant'],paid:['paid','waived'],unpaid:['A Student With A Long Name'],check:['unknown'],applicants:['Accepted Applicant']};
+ for(const [simpleFilter,names] of Object.entries(expected)){
+  const html=render({view:'simple',checks,applicants,simpleFilter});
+  const list=html.slice(html.indexOf('aria-label="Simple student payment list"'));
+  for(const name of expected.all) assert.equal(list.includes(`>${name}</span>`),names.includes(name),`${simpleFilter}: ${name}`);
+  assert.match(html,/>5<\/strong> All/);
+  assert.match(html,/>2<\/strong> In order/);
+  assert.match(html,/>1<\/strong> Not paid/);
+  assert.equal((html.match(/aria-pressed="true"/g)||[]).length,1);
+  assert.equal(html.includes('aria-label="Send payment reminders"'),['all','unpaid','applicants'].includes(simpleFilter));
+ }
+});
+test('an empty selected count filter gives a clear empty state in a historical month',()=>{
+ const html=render({view:'simple',checks,simpleFilter:'applicants',selectedMonth:'2026-10',applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
+ assert.match(html,/>0<\/strong> Not enrolled/);
+ assert.match(html,/No students in this list/);
+ assert.doesNotMatch(html,/Accepted Applicant/);
 });

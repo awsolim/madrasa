@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ApplicationReviewOverlay } from "@/components/data/application-review";
 import { TransitionLink } from "@/components/layout/transition-link";
-import { useWorkspacePathname } from "@/components/layout/workspace-navigation";
+import { useWorkspacePathname, useWorkspaceRouter } from "@/components/layout/workspace-navigation";
 import { useAdminNotificationCounts, useSessionUserId } from "@/hooks/use-notification-counts";
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
 import { markNotificationsSeen } from "@/lib/notifications/inbox";
@@ -18,14 +19,30 @@ export function AdminNotifications({ slug }: { slug: string }) {
 
 function AdminNotificationCenter({ slug, userId }: { slug: string; userId: string }) {
   const counts = useAdminNotificationCounts(slug);
+  const searchParams = useSearchParams();
+  const pathname = useWorkspacePathname();
+  const router = useWorkspaceRouter();
+  const queryView = searchParams.get("notifications");
   const [selection, setSelection] = useState<"attention" | "recent" | null>(null);
   const [markingRead, setMarkingRead] = useState(false);
   const [markError, setMarkError] = useState(false);
   const [readVersion, setReadVersion] = useState(0);
   const defaultFilter = counts.attentionUnreadCount > 0 ? "attention" : counts.recentUnreadCount > 0 ? "recent" : counts.attentionCount > 0 ? "attention" : "recent";
-  const filter = selection ?? defaultFilter;
-  // Choose once when counts arrive; reading visible rows must not switch views.
+  const filter = queryView === "attention" || queryView === "recent" ? queryView : selection ?? defaultFilter;
+  // Choose once when counts arrive; opening an item must not switch views.
   if (selection === null && counts.loaded) setSelection(defaultFilter);
+  useEffect(() => {
+    if (!pathname.endsWith("/admin/masjid") || !counts.loaded || queryView === "attention" || queryView === "recent") return;
+    const query = new URLSearchParams(searchParams.toString());
+    query.set("notifications", selection ?? defaultFilter);
+    router.replace(`${pathname}?${query}`, { scroll: false });
+  }, [counts.loaded, queryView, searchParams, selection, defaultFilter, router, pathname]);
+  function selectView(value: "attention" | "recent") {
+    setSelection(value);
+    const query = new URLSearchParams(searchParams.toString());
+    query.set("notifications", value);
+    router.replace(`${pathname}?${query}`, { scroll: false });
+  }
   async function markAllRead() {
     if (markingRead) return;
     setMarkingRead(true); setMarkError(false);
@@ -45,7 +62,7 @@ function AdminNotificationCenter({ slug, userId }: { slug: string; userId: strin
     </div>
     {markError ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t mark notifications read. Try again.</p> : null}
     <div className="grid grid-cols-2 border-b border-[#D5DFDA]" aria-label="Notification views">
-      {([['attention','Needs attention',counts.attentionUnreadCount],['recent','Recent activity',counts.recentUnreadCount]] as const).map(([value,label,unread]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setSelection(value)} className={cn("press-feedback flex min-h-11 items-center justify-center gap-2 border-b-2 px-1 text-sm focus-visible:outline-2 focus-visible:outline-[#17624F]", filter === value ? "border-[#17624F] font-semibold text-[#17624F]" : "border-transparent text-[#657178]")}><span>{label}</span>{unread > 0 ? <span aria-label={`${unread} unread`} className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#17624F] px-1 text-xs font-semibold tabular-nums text-white">{unread}</span> : null}</button>)}
+      {([['attention','Needs attention',counts.attentionUnreadCount],['recent','Recent activity',counts.recentUnreadCount]] as const).map(([value,label,unread]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => selectView(value)} className={cn("press-feedback flex min-h-11 items-center justify-center gap-2 border-b-2 px-1 text-sm focus-visible:outline-2 focus-visible:outline-[#17624F]", filter === value ? "border-[#17624F] font-semibold text-[#17624F]" : "border-transparent text-[#657178]")}><span>{label}</span>{unread > 0 ? <span aria-label={`${unread} unread`} className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#17624F] px-1 text-xs font-semibold tabular-nums text-white">{unread}</span> : null}</button>)}
     </div>
     <AdminNotificationList key={`${filter}:${readVersion}`} slug={slug} userId={userId} filter={filter} />
   </section>;
@@ -68,14 +85,13 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
   const [readError, setReadError] = useState(false);
   const [review, setReview] = useState<{ programId: string; requestId: string } | null>(null);
   const failedKeys = useRef(new Set<string>());
-  const rowsRef = useRef<HTMLDivElement>(null);
   const lastPage = tail && tail.source === data ? tail.page : data;
   const items = useMemo(() => mergeAdminNotifications(data?.items ?? [], tail && tail.source === data ? tail.page.items : []), [data, tail]);
   const persistSeen = useCallback((keys: string[]) => {
     if (!keys.length) return;
     setSeen(current => new Set([...current,...keys]));
     void markNotificationsSeen(userId, keys).then(ok => {
-      if (ok) return;
+      if (ok) { keys.forEach(key => failedKeys.current.delete(key)); setReadError(failedKeys.current.size > 0); return; }
       keys.forEach(key => failedKeys.current.add(key));
       setSeen(current => new Set([...current].filter(key => !keys.includes(key))));
       setReadError(true);
@@ -86,28 +102,6 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
     window.dispatchEvent(new Event("tareeqah:notifications-changed"));
   }, [refetch]);
   useRefreshOnReturn(active && !review, refresh);
-
-  // Only items actually exposed on the active, visible screen become read.
-  // Workspace tabs remain mounted while hidden, so mounting alone isn't enough.
-  useEffect(() => {
-    if (!active || review || !rowsRef.current || document.visibilityState !== "visible") return;
-    const pending = new Set<string>();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
-      const keys = [...pending]; pending.clear();
-      if (document.visibilityState === "visible") persistSeen(keys);
-    };
-    const observer = new IntersectionObserver(entries => {
-      if (document.visibilityState !== "visible") return;
-      for (const entry of entries) if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
-        const key = (entry.target as HTMLElement).dataset.notificationKey;
-        if (key && !seen.has(key) && !failedKeys.current.has(key)) pending.add(key);
-      }
-      if (pending.size) { clearTimeout(timer); timer = setTimeout(flush, 250); }
-    }, { threshold: [0.5] });
-    rowsRef.current.querySelectorAll<HTMLElement>('[data-notification-key]').forEach(row => observer.observe(row));
-    return () => { observer.disconnect(); clearTimeout(timer); };
-  }, [active, review, items, seen, persistSeen]);
 
   async function loadMore() {
     if (!data || !lastPage?.hasMore || !lastPage.nextCursor || loadingMore) return;
@@ -121,8 +115,8 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
   return <>
     {error ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t load notifications. <button type="button" onClick={() => void refresh()} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
     {!data && !error ? <p role="status" className="flex items-center gap-2 py-5 text-sm text-[#657178]"><span className="h-4 w-4 animate-spin rounded-full border-2 border-[#D5DFDA] border-t-[#17624F]" />Loading notifications…</p> : null}
-    {readError ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t save read status. <button type="button" onClick={() => { failedKeys.current.clear(); setReadError(false); void refresh(); }} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
-    <div ref={rowsRef} className="divide-y divide-[#DCE4E0]">{items.map(item => <AdminNotificationRow key={item.key} item={item} unread={item.unread && !seen.has(item.key)} slug={slug} onRead={() => { if (item.unread && !seen.has(item.key)) persistSeen([item.key]); }} onApplication={() => setReview({ programId: item.programId, requestId: item.requestId! })} />)}</div>
+    {readError ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t save read status. <button type="button" onClick={() => { setReadError(false); persistSeen([...failedKeys.current]); }} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
+    <div className="divide-y divide-[#DCE4E0]">{items.map(item => <AdminNotificationRow key={item.key} item={item} unread={item.unread && !seen.has(item.key)} slug={slug} onRead={() => { if (item.unread && !seen.has(item.key)) persistSeen([item.key]); }} onApplication={() => setReview({ programId: item.programId, requestId: item.requestId! })} />)}</div>
     {data && !items.length ? <p className="py-6 text-center text-sm text-[#657178]">{filter === "attention" ? "Nothing needs attention right now." : "No recent activity."}</p> : null}
     {moreError ? <p role="alert" className="text-sm text-[#845A1E]">{moreError}</p> : null}
     {lastPage?.hasMore ? <button type="button" disabled={loadingMore} onClick={() => void loadMore()} className="press-feedback min-h-11 w-full rounded-md border border-[#CDD8D2] px-4 text-sm font-semibold text-[#17624F] focus-visible:outline-2 disabled:opacity-50">{loadingMore ? "Loading…" : "Load more"}</button> : null}

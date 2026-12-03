@@ -17,6 +17,7 @@ import { useBillingView } from "@/hooks/use-billing-view";
 type Program = Database["public"]["Tables"]["programs"]["Row"];
 type CheckResponse = { checks: Record<string, BillingCheck>; checkedAt: string; month: string };
 type Filter = "attention" | "current";
+type SimpleFilter = "all" | "paid" | "unpaid" | "check" | "applicants";
 const filters: Array<[Filter, string]> = [["current", "In order"], ["attention", "Needs attention"]];
 const matchesFilter = (group: BillingCheck["group"], filter: Filter) => filter === "attention" ? group !== "current" : group === "current";
 const money = (amount: number, currency = "cad") => new Intl.NumberFormat("en-CA", { style: "currency", currency: currency.toUpperCase() }).format(amount / 100);
@@ -33,6 +34,7 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   const [checkFailure, setCheckFailure] = useState<string | null>(null);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
+  const [simpleFilter, setSimpleFilter] = useState<SimpleFilter>("all");
   const viewerId = getCachedSessionSnapshot()?.user.id;
   const { view, setView } = useBillingView(viewerId);
   const { data, error, refetch } = useCachedQuery<CheckResponse>(viewerId ? `billing-month:${program.id}:${viewerId}:${selectedMonth}` : null, async () => {
@@ -93,12 +95,21 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
     .sort((a,b)=>(a.row.student?.full_name || "Student").localeCompare(b.row.student?.full_name || "Student"));
   const simpleApplicants=awaiting.filter(row=>`${row.student?.full_name ?? ""} ${row.parent?.full_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b)=>(a.student?.full_name || "Student").localeCompare(b.student?.full_name || "Student"));
-  const reminderEntries=view==="simple"?simpleEntries:visible;
-  const reminderApplicants=view==="simple"?simpleApplicants:visibleApplicants;
+  const filteredSimpleEntries = simpleEntries.filter(entry => simpleFilter === "all" || simpleBillingStatus(entry.check).tone === simpleFilter);
+  const filteredSimpleApplicants = simpleFilter === "all" || simpleFilter === "applicants" ? simpleApplicants : [];
+  const reminderEntries=view==="simple"?filteredSimpleEntries:visible;
+  const reminderApplicants=view==="simple"?filteredSimpleApplicants:visibleApplicants;
   const totals = simpleEntries.reduce((counts, entry) => {
     counts[simpleBillingStatus(entry.check).tone] += 1;
     return counts;
   }, { paid: 0, unpaid: 0, check: 0 });
+  const simpleFilters: Array<{ value: SimpleFilter; label: string; count: number; color: string }> = [
+    { value: "all", label: "All", count: simpleEntries.length + simpleApplicants.length, color: "text-[#52616A]" },
+    { value: "paid", label: "In order", count: totals.paid, color: "text-[#17653B]" },
+    { value: "unpaid", label: "Not paid", count: totals.unpaid, color: "text-[#AD2922]" },
+    { value: "check", label: "Check", count: totals.check, color: "text-[#815B13]" },
+    { value: "applicants", label: "Not enrolled", count: simpleApplicants.length, color: "text-[#815B13]" },
+  ];
   const canRemind = (view === "simple" || filter === "attention") && !checking && (reminderEntries.some(entry => entry.check.bills.length) || reminderApplicants.length > 0);
   async function refresh() {
     if (refreshing) return;
@@ -136,19 +147,16 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
       <input aria-label="Search student or parent" placeholder="Search students" value={search} onChange={event => setSearch(event.target.value)} className="min-h-11 min-w-0 flex-1 rounded-md border border-[#D6DCE0] bg-[#F8FAFB] px-3 text-sm focus-visible:outline-[#17624F]" />
       {canRemind ? <button type="button" aria-label="Send payment reminders" onClick={() => setRemindersOpen(true)} className="press-feedback min-h-11 shrink-0 rounded-md bg-[#17624F] px-3 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Send reminders</button> : null}
     </div>
-    {view === "simple" && !checking ? <div aria-label="Monthly payment totals" className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[#E3E8E6] pb-2 text-xs font-medium">
-      <span className="text-[#17653B]"><strong className="tabular-nums">{totals.paid}</strong> In order</span>
-      <span className="text-[#AD2922]"><strong className="tabular-nums">{totals.unpaid}</strong> Not paid</span>
-      {totals.check > 0 ? <span className="text-[#815B13]"><strong className="tabular-nums">{totals.check}</strong> Check</span> : null}
-      {simpleApplicants.length > 0 ? <span className="text-[#815B13]"><strong className="tabular-nums">{simpleApplicants.length}</strong> Not enrolled</span> : null}
+    {view === "simple" && !checking ? <div aria-label="Monthly payment totals" className="flex flex-wrap items-center gap-x-3 border-b border-[#E3E8E6] text-xs font-medium">
+      {simpleFilters.filter(tab => tab.count > 0 || tab.value === simpleFilter || tab.value === "all" || tab.value === "paid" || tab.value === "unpaid").map(tab => <button key={tab.value} type="button" aria-pressed={simpleFilter === tab.value} onClick={() => setSimpleFilter(tab.value)} className={cn("press-feedback min-h-11 border-b-2 px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]", tab.color, simpleFilter === tab.value ? "border-current font-bold" : "border-transparent hover:border-current")}><strong className="tabular-nums">{tab.count}</strong> {tab.label}</button>)}
     </div> : null}
     {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
     {remindersOpen ? <PaymentReminderDialog programId={program.id} studentIds={reminderEntries.filter(e => e.check.bills.length).map(e => e.row.enrollment.student_profile_id)} requestIds={reminderApplicants.map(e=>e.request.id)} month={selectedMonth} timeZone={timezone} onClose={() => setRemindersOpen(false)} onSent={setReminderMessage} /> : null}
     {error || checkFailure ? <p role="status" className="text-sm text-[#845A1E]">Couldn’t refresh payments. Try again.</p> : null}
     {checking ? <div role="status" aria-busy="true" aria-label="Checking payments" className="flex justify-center py-10 text-[#17624F]"><svg viewBox="0 0 24 24" className="h-7 w-7 animate-spin" fill="none" aria-hidden><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" opacity="0.2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg><span className="sr-only">Checking payments…</span></div> : view==="simple" ? <div className="space-y-1" aria-label="Simple student payment list">
-      {simpleEntries.map(({row,check})=><SimpleBillingRow key={row.enrollment.id} name={row.student?.full_name || "Student"} {...simpleBillingStatus(check)} onClick={()=>onOpenStudent(row,check)} />)}
-      {simpleApplicants.map(row=><SimpleBillingRow key={`application:${row.request.id}`} name={row.student?.full_name || "Student"} label="Not enrolled" tone="check" onClick={()=>onOpenApplication?.(row.request.id)} />)}
-      {!simpleEntries.length && !simpleApplicants.length ? <p className="py-8 text-center text-sm text-[#657178]">{search?"No matching students.":"No students for this month."}</p>:null}
+      {filteredSimpleEntries.map(({row,check})=><SimpleBillingRow key={row.enrollment.id} name={row.student?.full_name || "Student"} {...simpleBillingStatus(check)} onClick={()=>onOpenStudent(row,check)} />)}
+      {filteredSimpleApplicants.map(row=><SimpleBillingRow key={`application:${row.request.id}`} name={row.student?.full_name || "Student"} label="Not enrolled" tone="check" onClick={()=>onOpenApplication?.(row.request.id)} />)}
+      {!filteredSimpleEntries.length && !filteredSimpleApplicants.length ? <p className="py-8 text-center text-sm text-[#657178]">{search?"No matching students.":simpleFilter === "all" ? "No students for this month." : "No students in this list."}</p>:null}
     </div> : <div className="divide-y divide-[#E3E8E6]">
       {visible.map(({ row, check }) => {
         const summary = status(check);

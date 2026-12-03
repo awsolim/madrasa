@@ -8,6 +8,7 @@ import { operationalSnapshotKey, prefetchPrivateSnapshot, prefetchQuery } from "
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { loadProgramEditor, loadProgramDirectorOptions } from "@/lib/program-editor-data";
 import { cn } from "@/lib/utils";
+import { navigationOriginLabel, previousNavigationOrigin } from "@/lib/navigation-origin";
 
 type TransitionDirection = "from-right" | "from-left";
 type PreviewKind = "home" | "classes" | "inbox" | "me" | "subpage";
@@ -22,25 +23,6 @@ function dispatchPreview({ href, label, direction, fromPath, kind }: { href: str
       detail: { href, label, direction, fromPath, kind },
     }),
   );
-}
-
-function rememberNavigationParent(href: string, parentPath: string) {
-  try {
-    window.sessionStorage.setItem(`tareeqah:nav-parent:${new URL(href, window.location.href).pathname}`, parentPath);
-  } catch {
-    // Navigation still works when browser storage is unavailable.
-  }
-}
-
-function returnToPreviousParent(pathname: string, fallbackHref: string) {
-  try {
-    const key = `tareeqah:nav-parent:${pathname}`;
-    if (window.sessionStorage.getItem(key) !== new URL(fallbackHref, window.location.href).pathname || window.history.length <= 1) return false;
-    window.sessionStorage.removeItem(key);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function TransitionLink({
@@ -128,7 +110,6 @@ export function TransitionLink({
         }
 
         event.preventDefault();
-        rememberNavigationParent(href, pathname);
         dispatchPreview({ href, label, direction, fromPath: pathname, kind });
         router.push(href);
       }}
@@ -159,11 +140,14 @@ export function TransitionBackButton({
       className={cn("press-feedback", className)}
       onClick={() => {
         if (!window.dispatchEvent(new Event("tareeqah:before-back", { cancelable: true }))) return;
-        dispatchPreview({ href: fallbackHref, label, direction: "from-left", fromPath: pathname, kind: label === "Classes" || label === "Programs" ? "classes" : "subpage" });
-        if (returnToPreviousParent(pathname, fallbackHref)) {
+        const previous = previousNavigationOrigin(pathname, getCachedSessionSnapshot()?.user.id ?? "guest");
+        const target = previous ?? fallbackHref;
+        const targetLabel = navigationOriginLabel(target, label);
+        dispatchPreview({ href: target, label: targetLabel, direction: "from-left", fromPath: pathname, kind: targetLabel === "Classes" || targetLabel === "Programs" ? "classes" : "subpage" });
+        if (previous) {
           router.back();
         } else {
-          router.push(fallbackHref);
+          router.replace(fallbackHref);
         }
       }}
     >
@@ -198,8 +182,11 @@ export function TransitionCloseButton({
       className={cn("press-feedback", className)}
       onClick={() => {
         if (!window.dispatchEvent(new Event("tareeqah:before-back", { cancelable: true }))) return;
-        dispatchPreview({ href: closeHref, label, direction: "from-left", fromPath: pathname, kind: "subpage" });
-        router.push(closeHref);
+        const previous = previousNavigationOrigin(pathname, getCachedSessionSnapshot()?.user.id ?? "guest");
+        const target = previous ?? closeHref;
+        dispatchPreview({ href: target, label: navigationOriginLabel(target, label), direction: "from-left", fromPath: pathname, kind: "subpage" });
+        if (previous) router.back();
+        else router.replace(closeHref);
       }}
     >
       <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" aria-hidden>

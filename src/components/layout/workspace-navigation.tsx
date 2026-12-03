@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { browserHref, workspacePath, workspaceRoute, type WorkspaceSection } from "@/lib/navigation-paths";
+import { attachPendingNavigationOrigin, navigationEntryState, rememberNavigationOrigin } from "@/lib/navigation-origin";
+import { getCachedSessionSnapshot } from "@/lib/client-cache";
 
 const locationEvent = "tareeqah:workspace-location";
 function subscribeLocation(listener: () => void) {
@@ -48,14 +50,17 @@ export function WorkspaceNavigationProvider({ slug, section, children }: {
     }
     if (process.env.NEXT_PUBLIC_NAVIGATION_QA === "1") window.dispatchEvent(new CustomEvent("tareeqah:navigation-start", { detail: workspacePath(target.pathname, slug) }));
     // Update the actual screen and its selected tab in the same synchronous commit.
-    if (replace) window.history.replaceState(null, "", destination);
-    else window.history.pushState(null, "", destination);
+    if (replace) window.history.replaceState(window.history.state, "", destination);
+    else window.history.pushState(navigationEntryState(value, pathname, getCachedSessionSnapshot()?.user.id ?? "guest"), "", destination);
     window.dispatchEvent(new Event(locationEvent));
     if (samePage) window.dispatchEvent(new Event("tareeqah:workspace-reselect"));
     if (scroll) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     return true;
-  }, [section, slug]);
-  useEffect(() => { window.dispatchEvent(new Event(locationEvent)); }, [nextPathname, searchParams]);
+  }, [section, slug, pathname]);
+  useEffect(() => {
+    attachPendingNavigationOrigin(pathname, getCachedSessionSnapshot()?.user.id ?? "guest");
+    window.dispatchEvent(new Event(locationEvent));
+  }, [nextPathname, searchParams, pathname]);
   const value = useMemo(() => ({ pathname, href, navigate, isLocal }), [pathname, href, navigate, isLocal]);
   return <WorkspaceNavigationContext.Provider value={value}>{children}</WorkspaceNavigationContext.Provider>;
 }
@@ -69,15 +74,17 @@ export function useWorkspacePathname() {
 
 export function useWorkspaceRouter() {
   const router = useRouter();
+  const pathname = usePathname();
   const navigation = useWorkspaceNavigation();
   return useMemo(() => ({
     ...router,
     push: (href: string, options?: { scroll?: boolean }) => {
+      rememberNavigationOrigin(href, navigation?.pathname ?? pathname, getCachedSessionSnapshot()?.user.id ?? "guest");
       if (!navigation?.navigate(href, false, options?.scroll)) router.push(navigation?.href(href) ?? href, options);
     },
     replace: (href: string, options?: { scroll?: boolean }) => {
       if (!navigation?.navigate(href, true, options?.scroll)) router.replace(navigation?.href(href) ?? href, options);
     },
     prefetch: (href: string) => { if (!navigation?.isLocal(href)) router.prefetch(navigation?.href(href) ?? href); },
-  }), [router, navigation]);
+  }), [router, navigation, pathname]);
 }
