@@ -200,7 +200,10 @@ export async function sendEnrollmentReviewedEmail(requestId: string, reviewerUse
   const isCancelled = status === "cancelled";
   const title = isApproved ? "Enrollment Request Approved" : isRejected ? "Enrollment Request Returned" : isCancelled ? "Enrollment Cancelled" : "Enrollment Request Updated";
   const needsConfirmation = isApproved && !context.request.admission_completed_at;
-  const action = needsConfirmation ? "Complete your registration to finish joining the class." : "Open your inbox to view the update.";
+  const action = needsConfirmation
+    ? "Approval alone does not complete enrollment. Open Complete Registration below, review the details, and finish the confirmation or Stripe checkout. Sign in with the account used to apply if asked."
+      + (context.program.is_paid && !context.request.payment_bypassed ? " Even if no payment is due today, finish the setup to join the class." : "")
+    : "Open your inbox to view the update.";
   const actionHref = needsConfirmation ? registrationConfirmationUrl(context.mosque.slug, context.request.id) : portalInboxUrl(context.mosque.slug);
   const body = `
     <p style="margin:0 0 12px;">${escapeHtml(isParentRequest ? `Your request for ${studentName}` : "Your request")} has been updated.</p>
