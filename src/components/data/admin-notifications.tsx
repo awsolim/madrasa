@@ -7,7 +7,7 @@ import { useAdminNotificationCounts, useSessionUserId } from "@/hooks/use-notifi
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
 import { markNotificationsSeen } from "@/lib/notifications/inbox";
 import { mergeAdminNotifications, type AdminNotification, type AdminNotificationPage } from "@/lib/notifications/admin";
-import { useCachedQuery } from "@/lib/query-cache";
+import { invalidateQueryPrefix, useCachedQuery } from "@/lib/query-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -19,13 +19,35 @@ export function AdminNotifications({ slug }: { slug: string }) {
 function AdminNotificationCenter({ slug, userId }: { slug: string; userId: string }) {
   const counts = useAdminNotificationCounts(slug);
   const [selection, setSelection] = useState<"attention" | "recent" | null>(null);
-  const filter = selection ?? (counts.attentionCount ? "attention" : "recent");
+  const [markingRead, setMarkingRead] = useState(false);
+  const [markError, setMarkError] = useState(false);
+  const [readVersion, setReadVersion] = useState(0);
+  const defaultFilter = counts.attentionUnreadCount > 0 ? "attention" : counts.recentUnreadCount > 0 ? "recent" : counts.attentionCount > 0 ? "attention" : "recent";
+  const filter = selection ?? defaultFilter;
+  // Choose once when counts arrive; reading visible rows must not switch views.
+  if (selection === null && counts.loaded) setSelection(defaultFilter);
+  async function markAllRead() {
+    if (markingRead) return;
+    setMarkingRead(true); setMarkError(false);
+    try {
+      const result = await createSupabaseBrowserClient().rpc("mark_admin_notifications_read", { p_slug: slug });
+      if (result.error) throw result.error;
+      invalidateQueryPrefix(`admin-notifications:${slug}:${userId}:`);
+      setReadVersion(value => value + 1);
+      window.dispatchEvent(new Event("tareeqah:notifications-changed"));
+    } catch { setMarkError(true); }
+    finally { setMarkingRead(false); }
+  }
   return <section aria-labelledby="admin-notifications-title" className="space-y-3 pt-4">
-    <h2 id="admin-notifications-title" className="text-xl font-semibold text-[#26323A]">Notifications</h2>
-    <div className="grid grid-cols-2 border-b border-[#D5DFDA]" aria-label="Notification views">
-      {([['attention','Needs attention'],['recent','Recent activity']] as const).map(([value,label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setSelection(value)} className={cn("press-feedback flex min-h-11 items-center justify-center gap-2 border-b-2 px-1 text-sm focus-visible:outline-2 focus-visible:outline-[#17624F]", filter === value ? "border-[#17624F] font-semibold text-[#17624F]" : "border-transparent text-[#657178]")}><span>{label}</span>{value === "attention" && counts.attentionCount > 0 ? <span className="tabular-nums">{counts.attentionCount}</span> : null}</button>)}
+    <div className="flex items-center justify-between gap-3">
+      <h2 id="admin-notifications-title" className="text-xl font-semibold text-[#26323A]">Notifications</h2>
+      {counts.unreadCount > 0 ? <button type="button" disabled={markingRead} onClick={() => void markAllRead()} className="press-feedback min-h-11 rounded-md px-2 text-sm font-semibold text-[#17624F] underline underline-offset-4 focus-visible:outline-2 disabled:opacity-50">{markingRead ? "Marking read…" : "Mark all read"}</button> : null}
     </div>
-    <AdminNotificationList key={filter} slug={slug} userId={userId} filter={filter} />
+    {markError ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t mark notifications read. Try again.</p> : null}
+    <div className="grid grid-cols-2 border-b border-[#D5DFDA]" aria-label="Notification views">
+      {([['attention','Needs attention',counts.attentionUnreadCount],['recent','Recent activity',counts.recentUnreadCount]] as const).map(([value,label,unread]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setSelection(value)} className={cn("press-feedback flex min-h-11 items-center justify-center gap-2 border-b-2 px-1 text-sm focus-visible:outline-2 focus-visible:outline-[#17624F]", filter === value ? "border-[#17624F] font-semibold text-[#17624F]" : "border-transparent text-[#657178]")}><span>{label}</span>{unread > 0 ? <span aria-label={`${unread} unread`} className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#17624F] px-1 text-xs font-semibold tabular-nums text-white">{unread}</span> : null}</button>)}
+    </div>
+    <AdminNotificationList key={`${filter}:${readVersion}`} slug={slug} userId={userId} filter={filter} />
   </section>;
 }
 
@@ -111,6 +133,6 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
 
 function AdminNotificationRow({ item, unread, slug, onRead, onApplication }: { item: AdminNotification; unread: boolean; slug: string; onRead: () => void; onApplication: () => void }) {
   const content = <><span className={cn("mt-1.5 h-2 w-2 rounded-full", unread ? "bg-[#17624F]" : "bg-transparent")} aria-label={unread ? "Unread" : undefined} /><span className="min-w-0"><span className={cn("block break-words text-sm text-[#26323A]", unread ? "font-bold" : "font-medium")}>{item.title}</span><span className={cn("mt-1 block text-sm", item.needsAction ? "font-medium text-[#845A1E]" : "text-[#52616A]")}>{item.message}</span><span className="mt-1.5 block break-words text-xs text-[#657178]">{item.classTitle}</span><time dateTime={item.createdAt} className="mt-1 block text-xs text-[#657178]">{new Date(item.createdAt).toLocaleString("en-CA", { timeZone: "America/Edmonton", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</time></span><span aria-hidden className="self-center text-xl text-[#8B9992]">›</span></>;
-  const className = "press-feedback grid min-h-20 w-full grid-cols-[8px_minmax(0,1fr)_12px] gap-3 rounded-md px-2 py-4 text-left focus-visible:outline-2 focus-visible:outline-[#17624F]";
+  const className = cn("press-feedback grid min-h-20 w-full grid-cols-[8px_minmax(0,1fr)_12px] gap-3 border-l-[3px] px-3 py-4 text-left focus-visible:outline-2 focus-visible:outline-[#17624F]", unread ? "border-[#17624F] bg-[#EDF5F0]" : "border-[#DCE4E0] bg-transparent");
   return item.kind === "application" && item.requestId ? <button type="button" data-notification-key={unread ? item.key : undefined} onClick={() => { onRead(); onApplication(); }} className={className}>{content}</button> : <TransitionLink href={`/m/${slug}${item.destination}`} label={item.title} onClick={onRead} data-notification-key={unread ? item.key : undefined} className={className}>{content}</TransitionLink>;
 }

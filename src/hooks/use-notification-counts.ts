@@ -108,5 +108,5 @@ export function useAdminNotificationCounts(slug: string) {
     adminNavigationRefresh.set(key, Date.now());
     invalidateQuery(key);
   }, [key, pathname]);
-  return { unreadCount: data?.unreadCount ?? 0, attentionCount: data?.attentionCount ?? 0, error };
+  return { unreadCount: data?.unreadCount ?? 0, attentionCount: data?.attentionCount ?? 0, attentionUnreadCount: data?.attentionUnreadCount ?? 0, recentUnreadCount: data?.recentUnreadCount ?? 0, loaded: Boolean(data), error };
 }

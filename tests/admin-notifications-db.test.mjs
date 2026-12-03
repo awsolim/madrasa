@@ -31,6 +31,8 @@ before(async()=>{
   await db.exec('grant select on all tables in schema public to authenticated;grant insert,update on teacher_notification_state to authenticated;');
   const migration=await readFile(new URL('../supabase/migrations/20261203032106_admin_notification_center.sql',import.meta.url),'utf8');
   await db.exec(migration);await db.exec(migration);
+  const controls=await readFile(new URL('../supabase/migrations/20261203060441_admin_notification_read_controls.sql',import.meta.url),'utf8');
+  await db.exec(controls);await db.exec(controls);
   await uid(1);
 });
 after(()=>db.close());
@@ -84,4 +86,21 @@ test('authenticated invoker access honors the existing per-account read-state RL
     assert.ok((await counts()).unreadCount > 0);
     await uid(2);await assert.rejects(feed(),/access required/);
   }finally{await db.exec('reset role');await uid(1);}
+});
+test('view unread totals explain the badge; mark all read clears unpaginated history without resolving work or touching other admins',async()=>{
+  await uid(5);const otherBefore=await counts();await uid(1);
+  const before=await counts();assert.equal(before.unreadCount,before.attentionUnreadCount+before.recentUnreadCount);
+  const attentionBefore=(await feed()).items.map(i=>i.key);
+  await db.exec('set role authenticated');
+  try {
+    const marked=(await db.query("select mark_admin_notifications_read('demo') as n")).rows[0].n;
+    assert.equal(marked,before.unreadCount);
+    const after=await counts();assert.equal(after.unreadCount,0);assert.equal(after.attentionCount,before.attentionCount);
+    assert.deepEqual((await feed()).items.map(i=>i.key),attentionBefore);
+    assert.equal((await db.query("select mark_admin_notifications_read('demo') as n")).rows[0].n,0);
+    await uid(5);assert.equal((await counts()).unreadCount,otherBefore.unreadCount);
+    await uid(2);await assert.rejects(db.query("select mark_admin_notifications_read('demo')"),/access required/);
+    await uid(3);await assert.rejects(db.query("select mark_admin_notifications_read('demo')"),/access required/);
+  } finally {await db.exec('reset role');await uid(1);}
+  assert.equal((await db.query("select has_function_privilege('anon','mark_admin_notifications_read(text)','execute') as ok")).rows[0].ok,false);
 });

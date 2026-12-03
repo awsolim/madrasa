@@ -808,6 +808,7 @@ export type Database = {
     Views: Record<string, never>;
     Functions: {
       get_admin_notification_counts: { Args: { p_slug: string }; Returns: Json };
+      mark_admin_notifications_read: { Args: { p_slug: string }; Returns: number };
       get_admin_notification_feed: { Args: { p_slug: string; p_filter?: string; p_before?: string; p_before_key?: string; p_limit?: number }; Returns: Json };
       claim_cycle_adjustment: { Args: { p_id: string }; Returns: boolean };
       claim_enrollment_completion_reminder: { Args: { p_request_id: string; p_recipient_id: string; p_actor_id: string }; Returns: string | null };

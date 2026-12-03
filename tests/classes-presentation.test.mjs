@@ -23,12 +23,12 @@ function harness(){
  vm.runInNewContext(code,globals);
  return{render(name,props={slug:'assiddiq'}){cursor=0;return exports[name](props)}};
 }
-test('teacher and admin Archived controls follow the class list and toggle its contents',()=>{
+test('teacher and admin Archived controls share the Add class toolbar and toggle its contents',()=>{
  for(const name of ['TeacherClassesData','AdminClassesData']){
   const h=harness();let tree=h.render(name),items=nodes(tree);
-  const archive=items.find(n=>n.type==='button'&&text(n)==='Archived classes');assert.ok(archive);
+  const tools=items.find(n=>n.props?.mode==='create');const archive=tools?.props.archiveAction;assert.equal(text(archive),'Archived classes');
   const cards=items.filter(n=>n.props?.program && n.props?.role);assert.equal(cards.length,1);assert.equal(cards[0].props.program.id,'active');
-  assert.ok(items.indexOf(archive)>items.indexOf(cards[0]));assert.match(archive.props.className,/rounded-md/);
+  assert.ok(items.indexOf(tools)>items.indexOf(cards[0]));assert.match(archive.props.className,/rounded-md/);
   archive.props.onClick();tree=h.render(name);items=nodes(tree);assert.equal(items.find(n=>n.props?.program&&n.props?.role).props.program.id,'archived');
  }
 });

@@ -9,7 +9,7 @@ const code=ts.transpileModule(await readFile(new URL('../src/components/data/adm
 const nodes=tree=>!tree||typeof tree!=='object'?[]:Array.isArray(tree)?tree.flatMap(nodes):[tree,...nodes(tree.props?.children)];
 const text=tree=>typeof tree==='string'?tree:Array.isArray(tree)?tree.map(text).join(''):tree?.props?text(tree.props.children):'';
 const item={key:'admin:application:example',kind:'application',programId:'class',requestId:'request',title:'Example Student',classTitle:'Quran class',message:'Application needs review',createdAt:'2026-12-03T02:00:00Z',needsAction:true,destination:'/admin/programs/class/applications?requestId=request',unread:true};
-function harness({active=true,hidden=false,readFails=false}={}){
+function harness({active=true,hidden=false,readFails=false,counts={attentionCount:1},markAllFails=false}={}){
   let cursor=0;const state=[],effects=[],calls=[],exports={};let observer;
   const element={dataset:{notificationKey:item.key}};
   function Overlay(){};function Link(){};
@@ -19,12 +19,12 @@ function harness({active=true,hidden=false,readFails=false}={}){
     if(name.endsWith('/application-review'))return{ApplicationReviewOverlay:Overlay};
     if(name.endsWith('/transition-link'))return{TransitionLink:Link};
     if(name.endsWith('/workspace-navigation'))return{useWorkspacePathname:()=>active?'/m/demo/admin/masjid':'/m/demo/admin/programs'};
-    if(name.endsWith('/use-notification-counts'))return{useSessionUserId:()=> 'admin',useAdminNotificationCounts:()=>({attentionCount:1})};
+    if(name.endsWith('/use-notification-counts'))return{useSessionUserId:()=> 'admin',useAdminNotificationCounts:()=>counts};
     if(name.endsWith('/use-refresh-on-return'))return{useRefreshOnReturn(){}};
     if(name.endsWith('/notifications/inbox'))return{markNotificationsSeen:async(user,keys)=>{calls.push([user,keys]);return !readFails;}};
     if(name.endsWith('/notifications/admin'))return{mergeAdminNotifications};
-    if(name.endsWith('/query-cache'))return{useCachedQuery:()=>({data:{items:[item],hasMore:false,nextCursor:null},refetch:async()=>{}})};
-    if(name.endsWith('/supabase/client'))return{};if(name.endsWith('/utils'))return{cn:(...values)=>values.filter(Boolean).join(' ')};throw Error(name);
+    if(name.endsWith('/query-cache'))return{invalidateQueryPrefix:prefix=>calls.push(['invalidate',prefix]),useCachedQuery:()=>({data:{items:[item],hasMore:false,nextCursor:null},refetch:async()=>{}})};
+    if(name.endsWith('/supabase/client'))return{createSupabaseBrowserClient:()=>({rpc:async(name,args)=>{calls.push([name,args]);return{error:markAllFails?new Error('Unavailable'):null};}})};if(name.endsWith('/utils'))return{cn:(...values)=>values.filter(Boolean).join(' ')};throw Error(name);
   }});
   function expand(tree){if(!tree||typeof tree!=='object')return tree;if(Array.isArray(tree))return tree.map(expand);if(typeof tree.type==='function'&&tree.type!==Overlay&&tree.type!==Link)return expand(tree.type(tree.props));return{...tree,props:{...tree.props,children:expand(tree.props?.children)}};}
   return{calls,Overlay,render(){cursor=0;return expand(exports.AdminNotifications({slug:'demo'}));},runEffects(){effects.splice(0).forEach(fn=>fn());},expose(){observer?.([{target:element,isIntersecting:true,intersectionRatio:1}]);}};
@@ -44,4 +44,21 @@ test('failed read persistence retains an unread indicator and offers retry',asyn
 });
 test('pagination merging preserves distinct events and replaces duplicate rows',()=>{
   const merged=mergeAdminNotifications([item],[{...item,unread:false},{...item,key:'second'}]);assert.equal(merged.length,2);assert.equal(merged[0].unread,false);
+});
+test('unread activity opens its own view and both view badges explain the total',()=>{
+  const h=harness({counts:{loaded:true,unreadCount:12,attentionCount:3,attentionUnreadCount:0,recentUnreadCount:12}});
+  h.render();h.runEffects();const tree=h.render();
+  assert.equal(nodes(tree).find(n=>n.type==='button'&&text(n).includes('Recent activity')).props['aria-pressed'],true);
+  assert.ok(nodes(tree).some(n=>n.props?.['aria-label']==='12 unread'));
+  assert.ok(nodes(tree).some(n=>text(n)==='Mark all read'));
+});
+test('mark all read targets this masjid and refreshes cached feed only after success',async()=>{
+  for(const markAllFails of [false,true]){
+    const h=harness({markAllFails,counts:{loaded:true,unreadCount:12,attentionCount:3,attentionUnreadCount:1,recentUnreadCount:11}});
+    nodes(h.render()).find(n=>n.type==='button'&&text(n)==='Mark all read').props.onClick();
+    await new Promise(r=>setImmediate(r));
+    assert.equal(h.calls[0][0],'mark_admin_notifications_read');assert.equal(h.calls[0][1].p_slug,'demo');
+    assert.equal(h.calls.some(c=>c[0]==='invalidate'),!markAllFails);
+    assert.equal(text(h.render()).includes('Couldn’t mark notifications read'),markAllFails);
+  }
 });

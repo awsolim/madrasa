@@ -1057,9 +1057,6 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
               <ProgramPaymentOptionsDisplay program={program} tracks={tracks} />
              
 
-              <div className="mt-4 border-t border-[#E6ECEF] pt-4">
-                {registrationAction}
-              </div>
             </section>
 
             <section className="overflow-hidden rounded-[24px] bg-[#17624F] p-4 text-white shadow-[0_16px_34px_rgba(23,98,79,0.20)]">
@@ -4428,8 +4425,7 @@ export function TeacherClassesData({ slug }: { slug: string }) {
               ))}
             </div>
           )}
-            <TeacherWorkspaceTools slug={slug} mode="create" canCreateClass={canCreateClass} />
-            <div className="flex justify-end border-t border-[#D6DCE0] pt-4"><button type="button" onClick={() => setShowArchived((value) => !value)} className="press-feedback min-h-11 rounded-md border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A] focus-visible:outline-2">{showArchived ? "Current classes" : "Archived classes"}</button></div>
+            <TeacherWorkspaceTools slug={slug} mode="create" canCreateClass={canCreateClass} archiveAction={<button type="button" onClick={() => setShowArchived((value) => !value)} className="press-feedback min-h-11 rounded-md border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A] focus-visible:outline-2">{showArchived ? "Current classes" : "Archived classes"}</button>} />
           </>
         ) : (
           <>
@@ -4499,8 +4495,7 @@ export function AdminClassesData({ slug }: { slug: string }) {
           ))}
         </div>
       )}
-      <TeacherWorkspaceTools slug={slug} mode="create" canCreateClass={canCreateClass} createHref={`/m/${slug}/admin/programs/new`} />
-      <div className="flex justify-end border-t border-[#D6DCE0] pt-4"><button type="button" onClick={() => setShowArchived((value) => !value)} className="press-feedback min-h-11 rounded-md border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A] focus-visible:outline-2">{showArchived ? "Current classes" : "Archived classes"}</button></div>
+      <TeacherWorkspaceTools slug={slug} mode="create" canCreateClass={canCreateClass} createHref={`/m/${slug}/admin/programs/new`} archiveAction={<button type="button" onClick={() => setShowArchived((value) => !value)} className="press-feedback min-h-11 rounded-md border border-[#D6DCE0] px-4 text-sm font-semibold text-[#52616A] focus-visible:outline-2">{showArchived ? "Current classes" : "Archived classes"}</button>} />
     </section>
   );
 }
@@ -11085,7 +11080,7 @@ function TeacherOtherClassCard({ program, mosqueSlug }: { program: Program; mosq
   );
 }
 
-function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slug: string; mode: "create" | "invite"; canCreateClass: boolean; createHref?: string }) {
+function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref, archiveAction }: { slug: string; mode: "create" | "invite"; canCreateClass: boolean; createHref?: string; archiveAction?: ReactNode }) {
   const [teacherMembership, setTeacherMembership] = useState<MosqueMembership | null>(null);
   const [inviteCode, setInviteCode] = useState("");
   const [invitePreview, setInvitePreview] = useState<{ programId: string; title: string; directorName: string } | null>(null);
@@ -11334,7 +11329,8 @@ function TeacherWorkspaceTools({ slug, mode, canCreateClass, createHref }: { slu
       ) : null}
 
       {mode === "create" ? (
-        <div className="flex justify-center">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {archiveAction}
           {canCreateClass ? (
             <TransitionLink href={createHref ?? `/m/${slug}/teacher/classes/new`} label="Add Class" className="min-h-10 rounded-[10px] border border-[#D6DCE0] bg-white px-4 py-2 text-sm font-semibold text-[#52616A] shadow-[0_8px_18px_rgba(38,50,58,0.04)]">
               + Add class
