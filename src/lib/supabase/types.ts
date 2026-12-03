@@ -1067,7 +1067,7 @@ export type Database = {
         Returns: Json;
       };
       get_program_finance_transactions: {
-        Args: { p_program_id: string; p_search?: string; p_offset?: number; p_limit?: number };
+        Args: { p_program_id: string; p_search?: string; p_offset?: number; p_limit?: number; p_month?: string | null };
         Returns: Json;
       };
       get_teacher_announcements_snapshot: {

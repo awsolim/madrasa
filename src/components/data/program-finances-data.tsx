@@ -18,6 +18,7 @@ import { DurableReceiptLink } from "@/components/data/durable-receipt-link";
 import { BillingRoster } from "@/components/data/billing-roster";
 import { awaitingEnrollmentRequests } from "@/lib/finance/awaiting-enrollment";
 import type { BillingCheck } from "@/lib/finance/billing-check";
+import { billingMonth, billingMonthOptions, validBillingMonth } from "@/lib/finance/billing-month";
 import { DirectorySkeleton } from "@/components/data/data-loading";
 import { useHideMobileChromeWhileMounted, useModalFocusTrap } from "@/hooks/use-modal-behavior";
 import { getCachedSessionSnapshot, loadCachedSession } from "@/lib/client-cache";
@@ -303,7 +304,7 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
       </div>
       </div>
 
-      {view === "overview" ? (analytics ? <ProgramFinanceOverview analytics={analytics} fallbackProjectedMonthlyCents={estimatedMonthlyCents} /> : <div className="min-h-64" aria-label="Loading finance summary" aria-busy="true" />) : view === "transactions" ? <ProgramFinanceTransactions programId={programId} key={programId} onOpenStudent={(studentProfileId) => { const row = rows.find((item) => item.enrollment.student_profile_id === studentProfileId); if (row) setDetailsTarget(row); }} /> : null}
+      {view === "overview" ? (analytics ? <ProgramFinanceOverview analytics={analytics} fallbackProjectedMonthlyCents={estimatedMonthlyCents} /> : <div className="min-h-64" aria-label="Loading finance summary" aria-busy="true" />) : view === "transactions" ? <ProgramFinanceTransactions program={program} key={programId} onOpenStudent={(studentProfileId) => { const row = rows.find((item) => item.enrollment.student_profile_id === studentProfileId); if (row) setDetailsTarget(row); }} /> : null}
       {view === "overview" ? <div className="flex items-center justify-between gap-3 border-t border-[#DCE3DF] pt-4"><h3 className="font-semibold">Reports</h3><Link href={`${mode === "admin" ? `/m/${slug}/admin/programs` : `/m/${slug}/teacher/classes`}/${programId}/exports?type=payment_history&from=finances`} className="press-feedback inline-flex min-h-11 items-center justify-center rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] hover:bg-[#F0F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Open reports</Link></div> : null}
 
       {view === "billing" ? <BillingRoster program={program} rows={rows} applicants={applicants} onOpenApplication={requestId => router.push(`${pathname.replace(/\/finances$/, "")}/applications?requestId=${encodeURIComponent(requestId)}&from=finances`)} onOpenStudent={(row, check) => { setDetailsTarget(row); setDetailsBillingCheck(check); }} onRefreshRows={loadFinanceRows} /> : null}
@@ -453,15 +454,21 @@ function FinanceMetric({ label, value, note }: { label: string; value: string; n
 
 
 type TransactionPage = {
+  month: string | null;
   total: number;
   entries: Array<{ id: string; studentProfileId: string; studentName: string; parentName: string | null; amountCents: number; currency: string; paidAt: string }>;
 };
 
-function ProgramFinanceTransactions({ programId, onOpenStudent }: {
-  programId: string;
+function ProgramFinanceTransactions({ program, onOpenStudent }: {
+  program: Program;
   onOpenStudent: (studentProfileId: string) => void;
 }) {
   const pageSize = 50;
+  const programId = program.id;
+  const [selectedMonth, setSelectedMonth] = useState("");
+  const [currentMonth] = useState(() => billingMonth(Date.now(), program.schedule_timezone || "America/Edmonton"));
+  const firstMonth = program.start_date?.slice(0, 7) || program.created_at?.slice(0, 7) || currentMonth;
+  const months = billingMonthOptions(validBillingMonth(firstMonth) && firstMonth <= currentMonth ? firstMonth : currentMonth, currentMonth);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
@@ -471,14 +478,15 @@ function ProgramFinanceTransactions({ programId, onOpenStudent }: {
     return () => window.clearTimeout(timer);
   }, [query]);
   const userId = getCachedSessionSnapshot()?.user.id;
-  const key = userId ? `finance-transactions:${programId}:${userId}:${search}:${offset}` : null;
+  const key = userId ? `finance-transactions:${programId}:${userId}:${selectedMonth || "all"}:${search}:${offset}` : null;
   const { data, error, refetch } = useCachedQuery<TransactionPage>(key, async () => {
     const result = await createSupabaseBrowserClient().rpc("get_program_finance_transactions", {
-      p_program_id: programId, p_search: search, p_offset: offset, p_limit: pageSize,
+      p_program_id: programId, p_search: search, p_offset: offset, p_limit: pageSize, p_month: selectedMonth ? `${selectedMonth}-01` : null,
     });
     if (result.error) throw result.error;
     return result.data as unknown as TransactionPage;
   }, { persist: false });
+  const page = data?.month === (selectedMonth || null) ? data : undefined;
   async function refresh() {
     if (refreshing) return;
     setRefreshing(true);
@@ -487,21 +495,25 @@ function ProgramFinanceTransactions({ programId, onOpenStudent }: {
       await refetch();
     } finally { setRefreshing(false); }
   }
-  return <div className="space-y-4">
+  return <div className="space-y-2">
     {error ? <p role="alert" className="text-sm text-[#B42318]">{error}</p> : null}
-    <div className="flex items-center gap-2 md:max-w-2xl"><label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-[14px] border border-[#D6DCE0] bg-[#F8FAFB] px-3 text-[#6B747B]"><SearchIcon /><input aria-label="Search transactions" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search transactions" className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[#26323A] outline-none" />{query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="h-8 w-8 rounded-full text-lg hover:bg-black/5">×</button> : null}</label><button type="button" onClick={() => { void refresh(); }} disabled={refreshing} aria-busy={refreshing} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[14px] border border-[#D6DCE0] bg-white px-3 text-xs font-semibold text-[#52616A] hover:bg-[#F7FAFB]" aria-label="Refresh transactions"><span aria-hidden="true">↻</span><span className="hidden sm:inline">{refreshing ? "Refreshing…" : "Refresh"}</span></button></div>
+    <div className="flex items-center gap-2 md:max-w-2xl">
+      <select aria-label="Transaction month" value={selectedMonth} onChange={event => { setSelectedMonth(event.target.value); setOffset(0); }} className="min-h-11 min-w-0 max-w-[132px] rounded-md border border-[#D6DCE0] bg-white px-2 text-sm font-semibold text-[#26323A] focus-visible:outline-2 focus-visible:outline-[#17624F]"><option value="">All months</option>{months.map(month => <option key={month} value={month}>{new Date(`${month}-15T12:00:00Z`).toLocaleDateString("en-CA", { month: "short", year: "numeric", timeZone: "UTC" })}</option>)}</select>
+      <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-[#D6DCE0] bg-[#F8FAFB] px-3 text-[#6B747B]"><SearchIcon /><input aria-label="Search transactions" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[#26323A] outline-none" />{query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="h-8 w-8 rounded-md text-lg hover:bg-black/5">×</button> : null}</label>
+      <button type="button" onClick={() => { void refresh(); }} disabled={refreshing} aria-busy={refreshing} className="press-feedback inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D6DCE0] bg-white text-[#52616A] hover:bg-[#F7FAFB] focus-visible:outline-2 focus-visible:outline-[#17624F]" aria-label="Refresh transactions"><span aria-hidden className={cn("text-xl", refreshing && "animate-spin")}>↻</span></button>
+    </div>
+    <p role="status" className="text-xs text-[#657178]">{page ? page.total === 0 ? "0 records" : `${offset + 1}–${Math.min(offset + page.entries.length, page.total)} of ${page.total} ${page.total === 1 ? "record" : "records"}` : error ? "Records unavailable" : "Loading transactions…"}</p>
     <div className="overflow-hidden rounded-[20px] border border-[#DFE7E5]"><table className="w-full table-fixed text-left text-sm">
       <thead className="bg-[#F5F8F7] text-xs uppercase text-[#657178]"><tr><th className="w-[44%] px-3 py-3 md:px-4">Student</th><th className="w-[27%] px-2 py-3 md:px-4">Date</th><th className="w-[29%] px-3 py-3 text-right md:px-4">Amount</th></tr></thead>
-      <tbody className="divide-y divide-[#EDF1F0]">{(data?.entries ?? []).map((transaction) => <tr key={transaction.id} role="button" tabIndex={0} onClick={() => onOpenStudent(transaction.studentProfileId)} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenStudent(transaction.studentProfileId); } }} className="cursor-pointer transition hover:bg-[#F5F9F8] focus-visible:bg-[#F5F9F8] focus-visible:outline-none">
+      <tbody className="divide-y divide-[#EDF1F0]">{(page?.entries ?? []).map((transaction) => <tr key={transaction.id} role="button" tabIndex={0} onClick={() => onOpenStudent(transaction.studentProfileId)} onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenStudent(transaction.studentProfileId); } }} className="cursor-pointer transition hover:bg-[#F5F9F8] focus-visible:bg-[#F5F9F8] focus-visible:outline-none">
         <td className="break-words px-3 py-4 md:px-4"><p className="font-semibold">{transaction.studentName}</p>{transaction.parentName ? <p className="mt-1 text-xs text-[#657178]">{transaction.parentName}</p> : null}</td>
-        <td className="px-2 py-4 text-xs text-[#657178] md:px-4 md:text-sm">{new Date(transaction.paidAt).toLocaleString("en-CA", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Edmonton" })}</td>
+        <td className="px-2 py-4 text-xs text-[#657178] md:px-4 md:text-sm">{new Date(transaction.paidAt).toLocaleString("en-CA", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: program.schedule_timezone || "America/Edmonton" })}</td>
         <td className="px-3 py-4 text-right md:px-4"><p className={cn("break-words font-semibold tabular-nums", transaction.amountCents < 0 && "text-[#B42318]")}>{new Intl.NumberFormat("en-CA", { style: "currency", currency: transaction.currency.toUpperCase() }).format(transaction.amountCents / 100)}</p>{transaction.amountCents < 0 ? <p className="mt-1 text-xs text-[#B42318]">Refund</p> : <DurableReceiptLink programId={programId} paymentId={transaction.id} className="mt-1 text-xs" />}</td>
-      </tr>)}{!data && !error ? <tr><td colSpan={3} className="px-4 py-10 text-center text-[#657178]" aria-busy="true">Loading transactions…</td></tr> : data && !data.entries.length ? <tr><td colSpan={3} className="px-4 py-10 text-center text-[#657178]">No matching transactions.</td></tr> : null}</tbody>
+      </tr>)}{!page && !error ? <tr><td colSpan={3} className="px-4 py-10 text-center text-[#657178]" aria-busy="true">Loading transactions…</td></tr> : page && !page.entries.length ? <tr><td colSpan={3} className="px-4 py-10 text-center text-[#657178]">No matching transactions.</td></tr> : null}</tbody>
     </table></div>
-    {data && data.total > pageSize ? <div className="flex items-center justify-between text-sm text-[#52616A]">
+    {page && page.total > pageSize ? <div className="flex items-center justify-between text-sm text-[#52616A]">
       <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))} className="min-h-11 px-3 font-semibold disabled:opacity-40">Previous</button>
-      <span>{offset + 1}–{Math.min(offset + pageSize, data.total)} of {data.total}</span>
-      <button type="button" disabled={offset + pageSize >= data.total} onClick={() => setOffset(offset + pageSize)} className="min-h-11 px-3 font-semibold disabled:opacity-40">Next</button>
+      <button type="button" disabled={offset + pageSize >= page.total} onClick={() => setOffset(offset + pageSize)} className="min-h-11 px-3 font-semibold disabled:opacity-40">Next</button>
     </div> : null}
   </div>;
 }

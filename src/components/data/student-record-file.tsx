@@ -396,6 +396,7 @@ export function FinanceDetailsDrawer({
   const [standingError, setStandingError] = useState<string | null>(null);
   const [standingVersion, setStandingVersion] = useState(0);
   const billingCheck = standing?.check ?? initialBillingCheck;
+  const subscriptionStatus = checkedSubscriptionStatus(row, standing, standingLoaded, standingError);
   const timeZone = program.schedule_timezone || "UTC";
   const containerRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(containerRef, !childDialogOpen && !reminderOpen && !adjustmentOpen, onClose);
@@ -415,7 +416,7 @@ export function FinanceDetailsDrawer({
     let cancelled = false;
     const timeout = window.setTimeout(() => {
       if (canViewFinances) {
-        if (initialPaymentHistory) {
+        if (initialPaymentHistory && standingVersion === 0) {
           setHistory(initialPaymentHistory);
           setHistoryLoading(false);
           setHistoryError(null);
@@ -445,7 +446,7 @@ export function FinanceDetailsDrawer({
       cancelled = true;
       window.clearTimeout(timeout);
     };
-  }, [canViewFinances, initialPaymentHistory, program.id, studentProfileId]);
+  }, [canViewFinances, initialPaymentHistory, program.id, studentProfileId, standingVersion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -547,7 +548,7 @@ export function FinanceDetailsDrawer({
               <FinanceRecordFact label="Approved price">{financePrice(row, program)}</FinanceRecordFact>
               <FinanceRecordFact label="Payment plan">{financePaymentType(row, program)}</FinanceRecordFact>
               <FinanceRecordFact label="Payment status">{!standingLoaded ? "Checking…" : standingError ? "Not verified" : <span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(billingCheck ? billingCheck.group === "attention" ? "danger" : billingCheck.group === "current" ? "positive" : "warning" : financeBadgeTone(financePaymentStatus(row, program))))}>{billingCheck?.label ?? financePaymentStatus(row, program)}</span>}</FinanceRecordFact>
-              <FinanceRecordFact label="Subscription"><span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(financeBadgeTone(financeSubscriptionStatus(row))))}>{financeSubscriptionStatus(row)}</span></FinanceRecordFact>
+              <FinanceRecordFact label="Subscription"><span className={cn("inline-flex rounded-md px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(financeBadgeTone(subscriptionStatus)))}>{subscriptionStatus}</span></FinanceRecordFact>
               <FinanceRecordFact label="Billing cycle">{row.paymentTerms ? financeBillingCycleLabel(row.paymentTerms, program) : "—"}</FinanceRecordFact>
               <FinanceRecordFact label="Current period">{financeCurrentPeriodLabel(row)}</FinanceRecordFact>
               <FinanceRecordFact label="Next billing">{financeNextBillingLabel(row)}</FinanceRecordFact>
@@ -599,7 +600,7 @@ export function FinanceDetailsDrawer({
             {recordActions.map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "adjust_one_payment") { setAdjustmentOpen(true); return; } if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
           </div> : null}
           {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
-          {adjustmentOpen ? <CycleAdjustmentDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); void loadStudentActivity(program.id, studentProfileId, "finance").then(setStudentEvents).catch(() => {}); }} /> : null}
+          {adjustmentOpen ? <CycleAdjustmentDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
           {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} timeZone={timeZone} onClose={() => setReminderOpen(false)} onSent={setReminderMessage} /> : null}
         </div>
       </div>
@@ -1016,6 +1017,17 @@ function financePaymentStatus(row: FinanceEnrollmentRow, program: Program | null
 }
 
 
+
+function checkedSubscriptionStatus(row: FinanceEnrollmentRow, standing: PaymentStanding | null, loaded: boolean, error: string | null) {
+  if (!loaded) return "Checking…";
+  if (error) return "Not verified";
+  const live = standing?.subscription;
+  if (row.subscription?.stripe_subscription_id) {
+    if (!live || live.id !== row.subscription.stripe_subscription_id) return "Not verified";
+    return financeSubscriptionStatus({ ...row, subscription: { ...row.subscription, status: live.status, cancel_at_period_end: live.cancelAtPeriodEnd, payment_paused: live.paused } });
+  }
+  return financeSubscriptionStatus(row);
+}
 
 function financeSubscriptionStatus(row: FinanceEnrollmentRow) {
   if (hasCurrentPaymentBypass(row) && !row.subscription?.stripe_subscription_id) {

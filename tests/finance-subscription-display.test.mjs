@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import ts from 'typescript';
+const source=await readFile(new URL('../src/components/data/student-record-file.tsx',import.meta.url),'utf8');
+const ast=ts.createSourceFile('student.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+const names=new Set(['checkedSubscriptionStatus','financeSubscriptionStatus','hasCurrentPaymentBypass','hasActiveRecurringSubscription','financeStatus']);
+const definitions=ast.statements.filter(node=>ts.isFunctionDeclaration(node)&&names.has(node.name?.text)).map(node=>node.getText(ast)).join('\n');
+const code=ts.transpileModule(definitions+'\nexports.check=checkedSubscriptionStatus;',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const exports={};new Function('exports',code)(exports);
+const row={enrollment:{status:'active'},subscription:{stripe_subscription_id:'sub_current',status:'past_due'}};
+const standing={check:{label:'Paid externally',group:'current'},subscription:{id:'sub_current',status:'active',cancelAtPeriodEnd:false,paused:false}};
+test('a paid-external invoice can display fresh Active lifecycle instead of a stale cached Past due label',()=>{
+ assert.equal(exports.check(row,standing,true,null),'Active');assert.equal(row.subscription.status,'past_due','display refresh does not mutate cached data or Stripe');
+ assert.equal(exports.check(row,{...standing,subscription:{...standing.subscription,status:'past_due'}},true,null),'Past due');
+});
+test('loading, failed checks and a different historical subscription cannot masquerade as a verified current subscription',()=>{
+ assert.equal(exports.check(row,standing,false,null),'Checking…');assert.equal(exports.check(row,standing,true,'Connection failed'),'Not verified');
+ assert.equal(exports.check(row,{...standing,subscription:{...standing.subscription,id:'sub_old'}},true,null),'Not verified');assert.equal(exports.check(row,null,true,null),'Not verified');
+});

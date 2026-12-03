@@ -36,10 +36,10 @@ function harness({ emailEnabled = true, cooldown = false, processing = false, pa
     if (name === './invoice-coverage') return { invoiceBillingCoverage: () => ({ complete: true, periods: [] }) };
     if (name === './billing-month') return { mergeBillingMonthChecks: checks => checks[0] };
     if (name === './cycle-adjustment-server') return {readCycleAdjustments:async()=>[]};
-    if (name === './check-stripe-billing') return { checkStripeBilling: async (_stripe, subscription, options, _deadline, month, observe) => { calls.push(['subscription', subscription, options.stripeAccount, month?.value]); observe([invoice]); return { bills: [bill], checkedAt: new Date().toISOString() }; } };
+    if (name === './check-stripe-billing') return { checkStripeBilling: async (_stripe, subscription, options, _deadline, month, observe, _adjustments, observeSubscription) => { calls.push(['subscription', subscription, options.stripeAccount, month?.value]); observeSubscription?.({id:subscription,status:'active',cancel_at_period_end:false,pause_collection:null}); observe([invoice]); return { bills: [bill], checkedAt: new Date().toISOString() }; } };
     throw Error(name);
   } });
-  return { calls, run: () => exports.previewStudentReminders(db, { id: 'class', title: 'Class', mosque_id: 'mosque', schedule_timezone: 'America/Resolute' }, 'child', '2026-11') };
+  return { calls, standing:()=>exports.loadPaymentStanding(db,'class','child',undefined,false),run: () => exports.previewStudentReminders(db, { id: 'class', title: 'Class', mosque_id: 'mosque', schedule_timezone: 'America/Resolute' }, 'child', '2026-11') };
 }
 test('uses the linked parent, scoped class subscriptions and actual selected month', async () => {
   const h = harness(); const [result] = await h.run();
@@ -61,4 +61,7 @@ test('a fresh Stripe retrieval removes an invoice that has now been paid', async
 });
 test('database failures fail closed instead of guessing recipients', async () => {
   await assert.rejects(harness({ databaseError: true }).run(), /Could not verify/);
+});
+test('payment standing includes the freshly checked lifecycle of the current Stripe subscription',async()=>{
+ const result=await harness().standing();assert.equal(result.standing.subscription.id,'sub_class_child');assert.equal(result.standing.subscription.status,'active');assert.equal(result.standing.subscription.cancelAtPeriodEnd,false);
 });

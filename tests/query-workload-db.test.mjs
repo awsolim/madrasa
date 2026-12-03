@@ -16,7 +16,7 @@ before(async () => {
     create table mosques(id uuid primary key, slug text);
     create table profiles(id uuid primary key, account_type text, full_name text);
     create table programs(id uuid primary key, mosque_id uuid, teacher_profile_id uuid, director_profile_id uuid,
-      is_active boolean, start_date date, end_date date, created_at timestamptz);
+      is_active boolean, start_date date, end_date date, created_at timestamptz, schedule_timezone text);
     create table parent_child_links(mosque_id uuid, parent_profile_id uuid, child_profile_id uuid);
     create table enrollments(id uuid primary key, program_id uuid, student_profile_id uuid, program_track_id uuid, status text, created_at timestamptz);
     create table enrollment_tracks(enrollment_id uuid, program_track_id uuid);
@@ -45,11 +45,11 @@ before(async () => {
     grant select on all tables in schema public to authenticated;
     insert into mosques values ('${mosque}', 'demo');
     insert into profiles values ('${parent}', 'parent', 'Parent Name'), ('${child}', 'student', 'Child Name'), ('${teacher}', 'teacher', 'Director'), ('${outsider}', 'student', 'Other');
-    insert into programs values ('${program}', '${mosque}', '${teacher}', '${teacher}', true, '2026-01-01', null, '2026-01-01');
+    insert into programs values ('${program}', '${mosque}', '${teacher}', '${teacher}', true, '2026-01-01', null, '2026-01-01','America/Edmonton');
     insert into parent_child_links values ('${mosque}', '${parent}', '${child}');
     insert into enrollments values ('${id(8)}', '${program}', '${child}', '${track}', 'active', '2026-01-01');
   `);
-  for (const file of ['20260930170000_finance_reporting_views.sql', '20261110120000_compact_notification_counts.sql', '20261110130000_finance_summary_and_transaction_pages.sql', '20261112120000_program_withdrawal_review.sql']) {
+  for (const file of ['20260930170000_finance_reporting_views.sql', '20261110120000_compact_notification_counts.sql', '20261110130000_finance_summary_and_transaction_pages.sql', '20261112120000_program_withdrawal_review.sql', '20261203164550_transaction_month_filter.sql']) {
     await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), 'utf8'));
   }
 });
@@ -136,6 +136,19 @@ test('transaction pages include refunds once, deterministic ordering, parent sea
   assert.equal((await page(0, 50, 'parent name')).total, 121);
   assert.equal((await page(0, 50, 'refund')).total, 1);
   assert.equal((await page(0, 50, 'not a name')).total, 0);
+}));
+test('transaction months use local boundaries and filter counts, search, refunds and pages together', () => isolated(teacher, async () => {
+  // Use the database's timezone data rather than assuming a future DST offset.
+  for(const [n,local] of [[800,'2026-11-30 23:59:59'],[801,'2026-12-01 00:00:00'],[802,'2026-12-31 23:59:59'],[803,'2027-01-01 00:00:00']])await db.query('insert into program_payments values($1,$2,$3,$4,10000,\'cad\',$5::timestamp at time zone \'America/Edmonton\',null)',[id(n),program,child,parent,local]);
+  for(const n of [810,811])await db.query(`insert into program_finance_audit_events values($1,$2,$3,'payment_refund_issued','2026-12-15',$4)`,[id(n),program,child,JSON.stringify({stripeRefundId:'same-refund',programPaymentId:id(801),amountCents:2000})]);
+  const page=async(month,offset=0,search='')=>(await db.query('select get_program_finance_transactions($1,$2,$3,1,$4::date) result',[program,search,offset,month])).rows[0].result;
+  const december=await page('2026-12-01');assert.equal(december.month,'2026-12');assert.equal(december.total,3);
+  const entries=[];for(let offset=0;offset<3;offset++)entries.push(...(await page('2026-12-01',offset)).entries);
+  assert.equal(new Set(entries.map(entry=>entry.id)).size,3);assert.ok(entries.some(entry=>entry.amountCents===-2000));
+  assert.equal((await page('2026-12-01',0,'refund')).total,1);assert.equal((await page('2026-11-01')).total,1);assert.equal((await page('2027-01-01')).total,1);assert.equal((await page('2026-10-01')).total,0);
+  assert.equal((await db.query('select get_program_finance_transactions($1) result',[program])).rows[0].result.total,5);
+  await db.exec('savepoint invalid_month');await assert.rejects(page('2026-12-02'),/first day/);await db.exec('rollback to savepoint invalid_month');
+  await db.query(`select set_config('test.user',$1,true)`,[outsider]);await assert.rejects(page('2026-12-01'),/Finance access required/);
 }));
 
 test('functions retain invoker rights, reject anonymous badges and deny unauthorized finance', () => isolated(outsider, async () => {

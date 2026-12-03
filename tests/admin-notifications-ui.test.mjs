@@ -31,6 +31,7 @@ function harness({active=true,hidden=false,readFails=false,counts={attentionCoun
 }
 test('visible items become read without removing pending work; clicking opens the existing admin application review',async()=>{
   const h=harness();let tree=h.render();assert.match(text(tree),/Needs attention/);assert.match(text(tree),/Example Student/);h.runEffects();h.expose();await new Promise(r=>setImmediate(r));
+  assert.equal(nodes(tree).some(node=>node.type==='button'&&text(node)==='Refresh'),false);
   assert.equal(h.calls.length,1);assert.equal(h.calls[0][0],'admin');assert.equal(h.calls[0][1][0],item.key);
   tree=h.render();assert.match(text(tree),/Application needs review/);
   nodes(tree).find(n=>n.type==='button'&&text(n).includes('Example Student')).props.onClick();

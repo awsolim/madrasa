@@ -30,7 +30,11 @@ export async function loadPaymentStanding(db: DB, programId: string, studentId: 
   const stripe = ids.length ? getStripe() : null;
   const invoices = new Map<string, Stripe.Invoice>();
   const checks = [];
-  for (const subscription of ids) checks.push(await checkStripeBilling(stripe!, subscription, options, deadline, month, batch => batch.forEach(invoice => invoices.set(invoice.id, invoice)), adjustments));
+  let currentSubscription: PaymentStanding["subscription"];
+  const currentId = subscriptions.data[0]?.stripe_subscription_id;
+  for (const subscription of ids) checks.push(await checkStripeBilling(stripe!, subscription, options, deadline, month, batch => batch.forEach(invoice => invoices.set(invoice.id, invoice)), adjustments, live => {
+    if (live.id === currentId) currentSubscription = { id: live.id, status: live.status, cancelAtPeriodEnd: live.cancel_at_period_end, paused: Boolean(live.pause_collection) };
+  }));
   const check = checks.length ? mergeBillingMonthChecks(checks) : null;
   const invoiceDetails: PaymentStanding["invoices"] = [];
   if (details && stripe && check) for (const bill of check.bills.slice(0, 10)) {
@@ -50,7 +54,7 @@ export async function loadPaymentStanding(db: DB, programId: string, studentId: 
     at: iso(paid.status_transitions.paid_at!), amountCents: paid.amount_paid, currency: paid.currency,
     periodStart: iso(Math.min(...coverage.periods.map(p => p.start))), periodEnd: iso(Math.max(...coverage.periods.map(p => p.end))),
   } : null;
-  return { check, invoices, stripe, options, standing: check ? { check, invoices: invoiceDetails, lastPaid, adjustments: adjustments.filter(a => ["scheduled", "processing", "review"].includes(a.status)).map(a => ({ month: a.month, kind: a.kind, status: a.status })) } satisfies PaymentStanding : null };
+  return { check, invoices, stripe, options, standing: check ? { check, subscription: currentSubscription, invoices: invoiceDetails, lastPaid, adjustments: adjustments.filter(a => ["scheduled", "processing", "review"].includes(a.status)).map(a => ({ month: a.month, kind: a.kind, status: a.status })) } satisfies PaymentStanding : null };
 }
 
 export async function previewStudentReminders(db: DB, program: { id: string; title: string; mosque_id: string; schedule_timezone: string | null }, studentId: string, month?: string, deadline = Date.now() + 25_000) {

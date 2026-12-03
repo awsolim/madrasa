@@ -10,13 +10,14 @@ import type { CycleAdjustmentRecord } from "./cycle-adjustment";
 
 // Bounded, read-only checks. A truncated history is explicitly 'Review needed'.
 // There is no recurring polling and no Stripe or database mutation here.
-export async function checkStripeBilling(stripe: Stripe, subscriptionId: string, options: Stripe.RequestOptions | undefined, deadline = Date.now() + 25_000, month?: { value: string; timeZone: string }, observe?: (invoices: Stripe.Invoice[]) => void, knownAdjustments?: CycleAdjustmentRecord[]): Promise<BillingCheck> {
+export async function checkStripeBilling(stripe: Stripe, subscriptionId: string, options: Stripe.RequestOptions | undefined, deadline = Date.now() + 25_000, month?: { value: string; timeZone: string }, observe?: (invoices: Stripe.Invoice[]) => void, knownAdjustments?: CycleAdjustmentRecord[], observeSubscription?: (subscription: Stripe.Subscription) => void): Promise<BillingCheck> {
   function requestOptions() {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error("Billing check time limit reached.");
     return { ...options, timeout: Math.min(8_000, remaining), maxNetworkRetries: 0 };
   }
   const subscription = await stripe.subscriptions.retrieve(subscriptionId, {}, requestOptions());
+  observeSubscription?.(subscription);
   const adjustments = knownAdjustments ?? (subscription.metadata.program_id ? await readCycleAdjustments(createSupabaseServiceClient(), subscription.metadata.program_id, subscription.metadata.student_profile_id) : []);
   const invoices: InvoiceEvidence[] = [];
   let startingAfter: string | undefined;

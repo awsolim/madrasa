@@ -119,8 +119,7 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
     finally { setLoadingMore(false); }
   }
   return <>
-    <div className="flex justify-end"><button type="button" onClick={() => void refresh()} className="press-feedback min-h-10 rounded-md px-2 text-sm font-medium text-[#17624F] underline underline-offset-2 focus-visible:outline-2">Refresh</button></div>
-    {error ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t refresh notifications. Try again.</p> : null}
+    {error ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t load notifications. <button type="button" onClick={() => void refresh()} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
     {!data && !error ? <p role="status" className="flex items-center gap-2 py-5 text-sm text-[#657178]"><span className="h-4 w-4 animate-spin rounded-full border-2 border-[#D5DFDA] border-t-[#17624F]" />Loading notifications…</p> : null}
     {readError ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t save read status. <button type="button" onClick={() => { failedKeys.current.clear(); setReadError(false); void refresh(); }} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
     <div ref={rowsRef} className="divide-y divide-[#DCE4E0]">{items.map(item => <AdminNotificationRow key={item.key} item={item} unread={item.unread && !seen.has(item.key)} slug={slug} onRead={() => { if (item.unread && !seen.has(item.key)) persistSeen([item.key]); }} onApplication={() => setReview({ programId: item.programId, requestId: item.requestId! })} />)}</div>
