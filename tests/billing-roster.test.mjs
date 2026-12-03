@@ -62,15 +62,15 @@ test('finance reminder action remains available when the only actionable recipie
 test('billing has one colored list, with all students, statuses, reminders and month selection',()=>{
  const html=render({checks,applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
  assert.doesNotMatch(html,/Billing view|Simple list|Detailed/);assert.match(html,/Student payment list/);assert.match(html,/A Student With A Long Name/);assert.match(html,/>paid</);assert.match(html,/>unknown</);
- assert.match(html,/>Not paid</);assert.match(html,/>Paid</);assert.match(html,/>Waived</);assert.match(html,/>Check</);assert.match(html,/>Not enrolled</);
+ assert.match(html,/>Payment overdue</);assert.match(html,/>Paid</);assert.match(html,/>Waived</);assert.match(html,/>Could not verify</);assert.match(html,/>Enrollment incomplete</);
  assert.match(html,/border-\[#C43A31\]/);assert.match(html,/border-\[#21834C\]/);assert.match(html,/border-\[#B58122\]/);
  assert.match(html,/Send payment reminders/);assert.match(html,/Billing month/);
  assert.doesNotMatch(html,/Parent:|\$35\.00|Payment standing/);
 });
 test('simple view does not turn a failed check into unpaid or paid evidence',()=>{
  const html=render({checks:{},data:false,error:'Connection failed'});
- assert.match(html,/Couldn’t refresh payments/);assert.match(html,/>Check</);
- assert.doesNotMatch(html,/>Not paid</);assert.doesNotMatch(html,/>Paid</);
+ assert.match(html,/Couldn’t refresh payments/);assert.match(html,/>Could not verify</);
+ assert.doesNotMatch(html,/>Payment overdue</);assert.doesNotMatch(html,/>Paid</);
 });
 test('simple status preserves waivers, annual coverage and uncertain evidence',()=>{
  const base={group:'current',bills:[],checkedAt:'',explanation:''};
@@ -79,13 +79,13 @@ test('simple status preserves waivers, annual coverage and uncertain evidence',(
  for(const label of ['Nothing due — bill adjusted','Free'])assert.equal(simpleBillingStatus({...base,label}).label,'No payment due');
  for(const label of ['Paid in full','Covered by annual payment'])assert.equal(simpleBillingStatus({...base,label}).label,'Paid');
  assert.equal(simpleBillingStatus({...base,label:'Next payment upcoming'}).label,'Not due yet');
- assert.equal(simpleBillingStatus({...base,label:'Unknown result'}).label,'Check');
- assert.equal(simpleBillingStatus({...base,group:'review',label:'Could not verify'}).label,'Check');
+ assert.equal(simpleBillingStatus({...base,label:'Unknown result'}).label,'Could not verify');
+ assert.equal(simpleBillingStatus({...base,group:'review',label:'Could not verify'}).label,'Could not verify');
 });
 test('simple header counts match the row colors and preserve uncertainty and awaiting enrollment',()=>{
  const html=render({checks,applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
  assert.match(html,/aria-label="Monthly payment totals"/);
- assert.match(html,/>2<\/strong> In order/);assert.match(html,/>1<\/strong> Not paid/);assert.match(html,/>1<\/strong> Check/);assert.match(html,/>1<\/strong> Not enrolled/);
+ assert.match(html,/>2<\/strong> In order/);assert.match(html,/>1<\/strong> Overdue/);assert.match(html,/>1<\/strong> Check/);assert.match(html,/>1<\/strong> Not enrolled/);
  assert.match(html,/aria-label="Billing month"[^>]*rounded-md border/);
  assert.doesNotMatch(render({data:false}),/Monthly payment totals/);
 });
@@ -98,7 +98,7 @@ test('simple count filters split paid, unpaid, uncertain and unenrolled students
   for(const name of expected.all) assert.equal(list.includes(`>${name}</span>`),names.includes(name),`${filter}: ${name}`);
   assert.match(html,/>5<\/strong> All/);
   assert.match(html,/>2<\/strong> In order/);
-  assert.match(html,/>1<\/strong> Not paid/);
+  assert.match(html,/>1<\/strong> Overdue/);
   assert.equal((html.match(/aria-pressed="true"/g)||[]).length,1);
   assert.equal(html.includes('aria-label="Send payment reminders"'),['all','unpaid','applicants'].includes(filter));
  }

@@ -76,7 +76,7 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   const filters: Array<{ value: Filter; label: string; count: number; color: string }> = [
     { value: "all", label: "All", count: matchingEntries.length + matchingApplicants.length, color: "text-[#52616A]" },
     { value: "paid", label: "In order", count: totals.paid, color: "text-[#17653B]" },
-    { value: "unpaid", label: "Not paid", count: totals.unpaid, color: "text-[#AD2922]" },
+    { value: "unpaid", label: "Overdue", count: totals.unpaid, color: "text-[#AD2922]" },
     { value: "check", label: "Check", count: totals.check, color: "text-[#815B13]" },
     { value: "applicants", label: "Not enrolled", count: matchingApplicants.length, color: "text-[#815B13]" },
   ];
@@ -105,7 +105,7 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
     {error || checkFailure ? <p role="status" className="text-sm text-[#845A1E]">Couldn’t refresh payments. Try again.</p> : null}
     {checking ? <div role="status" aria-busy="true" aria-label="Checking payments" className="flex justify-center py-10 text-[#17624F]"><svg viewBox="0 0 24 24" className="h-7 w-7 animate-spin" fill="none" aria-hidden><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" opacity="0.2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg><span className="sr-only">Checking payments…</span></div> : <div className="space-y-1" aria-label="Student payment list">
       {filteredEntries.map(({row,check})=><BillingRow key={row.enrollment.id} name={row.student?.full_name || "Student"} {...simpleBillingStatus(check)} onClick={()=>onOpenStudent(row,check)} />)}
-      {filteredApplicants.map(row=><BillingRow key={`application:${row.request.id}`} name={row.student?.full_name || "Student"} label="Not enrolled" tone="check" onClick={()=>onOpenApplication?.(row.request.id)} />)}
+      {filteredApplicants.map(row=><BillingRow key={`application:${row.request.id}`} name={row.student?.full_name || "Student"} label="Enrollment incomplete" tone="check" onClick={()=>onOpenApplication?.(row.request.id)} />)}
       {!filteredEntries.length && !filteredApplicants.length ? <p className="py-8 text-center text-sm text-[#657178]">{search?"No matching students.":filter === "all" ? "No students for this month." : "No students in this list."}</p>:null}
     </div>}
   </div>;
