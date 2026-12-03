@@ -46,3 +46,10 @@ test('schedule screens no longer fetch or render an extra inbox notification box
   const tree=harness().render(name);assert.doesNotMatch(text(tree),/Your inbox|Action Required|Attention/);
  }
 });
+test('Reports is a class action for directors and instructors with report permissions',()=>{
+ const program={id:'class',title:'Example',publication_status:'published'};
+ for(const props of [{role:'director'},{role:'instructor',permissions:{can_manage_finances:true}},{role:'instructor',permissions:{can_view_applications:true}},{role:'instructor',permissions:{can_view_student_records:true}}]){
+  const tree=harness().render('TeacherClassCard',{program,mosqueSlug:'assiddiq',...props});const action=nodes(tree).find(node=>node.props?.label==='Reports');assert.ok(action);assert.equal(action.props.href,'/m/assiddiq/teacher/classes/class/exports');
+ }
+ assert.equal(nodes(harness().render('TeacherClassCard',{program,mosqueSlug:'assiddiq',role:'instructor',permissions:{}})).some(node=>node.props?.label==='Reports'),false);
+});

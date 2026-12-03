@@ -114,7 +114,7 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
   const [rows, setRows] = useState<FinanceEnrollmentRow[]>(initialPage?.rows ?? []);
   const [applicants, setApplicants] = useState<BillingApplicantRow[]>(initialPage?.applicants ?? []);
   const [, setAuditActorsById] = useState<Record<string, Profile>>(initialPage?.auditActorsById ?? {});
-  const [view, setView] = useState<"overview" | "billing" | "transactions">("billing");
+  const [view, setView] = useState<"overview" | "billing" | "transactions">(() => searchParams.get("view") === "overview" ? "overview" : "billing");
   const [analytics, setAnalytics] = useState<ProgramFinanceAnalytics | null>(null);
   const [actionTarget, setActionTarget] = useState<{ row: FinanceEnrollmentRow; action: FinanceAction } | null>(null);
   const [detailsTarget, setDetailsTarget] = useState<FinanceEnrollmentRow | null>(null);
@@ -301,10 +301,10 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
           <button key={value} type="button" onClick={() => setView(value)} aria-pressed={view === value} className={cn("min-h-10 min-w-0 rounded-full px-2 py-2 text-sm font-semibold transition active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#17624F]", view === value ? "bg-white text-[#17624F] shadow-sm" : "text-[#657178]")}>{label}</button>
         ))}
       </div>
-        <Link href={`${mode === "admin" ? `/m/${slug}/admin/programs` : `/m/${slug}/teacher/classes`}/${programId}/exports?type=finance_summary`} className="inline-flex h-10 shrink-0 items-center rounded-full border border-[#C7D6D1] bg-white px-4 text-sm font-semibold text-[#17624F] hover:bg-[#F5F9F7]">Export</Link>
       </div>
 
       {view === "overview" ? (analytics ? <ProgramFinanceOverview analytics={analytics} fallbackProjectedMonthlyCents={estimatedMonthlyCents} /> : <div className="min-h-64" aria-label="Loading finance summary" aria-busy="true" />) : view === "transactions" ? <ProgramFinanceTransactions programId={programId} key={programId} onOpenStudent={(studentProfileId) => { const row = rows.find((item) => item.enrollment.student_profile_id === studentProfileId); if (row) setDetailsTarget(row); }} /> : null}
+      {view === "overview" ? <div className="flex items-center justify-between gap-3 border-t border-[#DCE3DF] pt-4"><h3 className="font-semibold">Reports</h3><Link href={`${mode === "admin" ? `/m/${slug}/admin/programs` : `/m/${slug}/teacher/classes`}/${programId}/exports?type=payment_history&from=finances`} className="press-feedback inline-flex min-h-11 items-center justify-center rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] hover:bg-[#F0F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Open reports</Link></div> : null}
 
       {view === "billing" ? <BillingRoster program={program} rows={rows} applicants={applicants} onOpenApplication={requestId => router.push(`${pathname.replace(/\/finances$/, "")}/applications?requestId=${encodeURIComponent(requestId)}&from=finances`)} onOpenStudent={(row, check) => { setDetailsTarget(row); setDetailsBillingCheck(check); }} onRefreshRows={loadFinanceRows} /> : null}
 

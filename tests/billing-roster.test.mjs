@@ -13,18 +13,19 @@ vm.runInNewContext(ts.transpileModule(await fs.readFile(new URL('../src/lib/fina
 const code = ts.transpileModule(await fs.readFile(new URL('../src/components/data/billing-roster.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-function render({ filter, view, checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
+function render({ filter, view = 'detailed', checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
   let state = 0;
   const exports = {};
   class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [checkedAt])); } static now() { return Date.parse(checkedAt); } }
   vm.runInNewContext(code, { exports, Date: ClockDate, Intl, require: name => {
-    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? filter ?? initial : state === 2 ? selectedMonth : initial === 'detailed' ? view ?? initial : initial) };
+    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? filter ?? initial : state === 2 ? selectedMonth : initial === 'simple' ? view ?? initial : initial) };
     if (name === 'react/jsx-runtime') return jsx;
     if (name.endsWith('/billing-month')) return monthHelpers;
     if (name.endsWith('/recorded-billing-month')) return recorded;
     if (name.endsWith('/client-cache')) return { getCachedSessionSnapshot: () => ({ user: { id: 'viewer' } }) };
     if (name.endsWith('/query-cache')) return { useCachedQuery: key => { assert.ok(key.endsWith(':' + selectedMonth)); return { data: data ? { checks, checkedAt, month: responseMonth } : undefined, error, refetch: async () => {} }; } };
     if (name.endsWith('/use-refresh-on-return')) return { useRefreshOnReturn() {} };
+    if (name.endsWith('/use-billing-view')) return { useBillingView: () => ({ view: view ?? 'simple', setView() {} }) };
     if (name.endsWith('/payment-reminder-dialog')) return { PaymentReminderDialog: () => null };
     if(name.endsWith('/simple-billing-status'))return{simpleBillingStatus};
     if (name.endsWith('/utils')) return { cn: (...items) => items.filter(Boolean).join(' ') };
@@ -49,7 +50,7 @@ test('attention list identifies the owing student, parent, unpaid balance and na
   assert.match(html, /November 2026/);
   assert.doesNotMatch(html, /Applications → Waiting Payment|Unbilled historical|Next payment:|Last paid:|Student file →/);
 });
-test('in-order is the default and includes settled and waived students without overdue rows', () => {
+test('detailed view defaults to in-order and includes settled and waived students without overdue rows', () => {
   const html = render({ checks });
   assert.match(html, />Paid</);
   assert.doesNotMatch(html, /Current bill settled/);
@@ -85,7 +86,7 @@ test('annual coverage and an adjusted bill have explicit reasons instead of a fa
 });
 test('before the first-of-month collection time, a previous paid period does not mark the new month paid', () => {
   const html = render({ filter: 'current', checks: { ...checks, paid: { ...checks.paid, label: 'Next payment upcoming' } }, checkedAt: '2026-12-01T06:30:00Z' });
-  assert.match(html, /December 2026/);
+  assert.match(html, /Dec 2026/);
   assert.match(html, /Not due yet/);
   assert.doesNotMatch(html, /December paid/);
 });
@@ -120,9 +121,9 @@ test('finance reminder action remains available when the only actionable recipie
  const html=render({filter:'attention',checks:{paid:checks.paid},applicants:[{request:{id:'approved'},student:{full_name:'Accepted Student'},parent:{full_name:'Parent'}}]});
  assert.match(html,/Send payment reminders/);assert.match(html,/Awaiting enrollment/);assert.doesNotMatch(html,/\$35\.00 unpaid/);
 });
-test('simple view lists all students with clear colors and status text, retaining reminders and month selection',()=>{
- const html=render({view:'simple',checks,applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
- assert.match(html,/Simple student payment list/);assert.match(html,/A Student With A Long Name/);assert.match(html,/>paid</);assert.match(html,/>unknown</);
+test('simple list is the default view, with all students, clear statuses, reminders and month selection',()=>{
+ const html=render({view:null,checks,applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
+ assert.match(html,/value="simple" selected/);assert.match(html,/Simple student payment list/);assert.match(html,/A Student With A Long Name/);assert.match(html,/>paid</);assert.match(html,/>unknown</);
  assert.match(html,/>Not paid</);assert.match(html,/>Paid</);assert.match(html,/>Waived</);assert.match(html,/>Check</);assert.match(html,/>Not enrolled</);
  assert.match(html,/border-\[#C43A31\]/);assert.match(html,/border-\[#21834C\]/);assert.match(html,/border-\[#B58122\]/);
  assert.match(html,/Send payment reminders/);assert.match(html,/Billing month/);
@@ -142,4 +143,11 @@ test('simple status preserves waivers, annual coverage and uncertain evidence',(
  assert.equal(simpleBillingStatus({...base,label:'Next payment upcoming'}).label,'Not due yet');
  assert.equal(simpleBillingStatus({...base,label:'Unknown result'}).label,'Check');
  assert.equal(simpleBillingStatus({...base,group:'review',label:'Could not verify'}).label,'Check');
+});
+test('simple header counts match the row colors and preserve uncertainty and awaiting enrollment',()=>{
+ const html=render({view:'simple',checks,applicants:[{request:{id:'approved'},student:{full_name:'Accepted Applicant'}}]});
+ assert.match(html,/aria-label="Monthly payment totals"/);
+ assert.match(html,/>2<\/strong> In order/);assert.match(html,/>1<\/strong> Not paid/);assert.match(html,/>1<\/strong> Check/);assert.match(html,/>1<\/strong> Not enrolled/);
+ assert.match(html,/aria-label="Billing month"[^>]*rounded-md border/);
+ assert.doesNotMatch(render({view:'simple',data:false}),/Monthly payment totals/);
 });

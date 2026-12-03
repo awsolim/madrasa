@@ -28,3 +28,10 @@ test('review shows the exact month and amount before a separate confirmation can
 test('an opening waiver preserves the enrollment requirement and offers no external-payment option',()=>{
   const h=harness('opening');const tree=h.render();assert.doesNotMatch(text(tree),/Record e-transfer/);button(tree,'Review change').props.onClick();assert.match(text(h.render()),/family must complete Checkout and save a payment method/);
 });
+test('the adjustment portal sits above the student drawer instead of opening behind it',async()=>{
+ const tree=harness().render();const overlay=nodes(tree).find(node=>node.props?.className?.includes('fixed inset-0'));
+ const drawerSource=await readFile(new URL('../src/components/data/student-record-file.tsx',import.meta.url),'utf8');
+ const drawerZ=Number(drawerSource.match(/fixed inset-0 z-\[(\d+)\] flex justify-end/)[1]);
+ const adjustmentZ=Number(overlay.props.className.match(/z-\[(\d+)\]/)[1]);
+ assert.ok(adjustmentZ>=drawerZ);assert.equal(nodes(tree).find(node=>node.props?.role==='dialog').props.tabIndex,-1);
+});

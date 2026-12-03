@@ -53,10 +53,10 @@ export function CycleAdjustmentDialog({ programId, studentId, studentName, reque
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
-  return createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#26323A]/40 p-4"><div ref={ref} role="dialog" aria-modal="true" aria-labelledby="cycle-adjustment-title" className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 text-[#26323A]">
+  return createPortal(<div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-[#26323A]/40 p-4"><div ref={ref} role="dialog" aria-modal="true" aria-labelledby="cycle-adjustment-title" tabIndex={-1} className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 text-[#26323A] outline-none">
     <h2 id="cycle-adjustment-title" className="text-lg font-semibold">Adjust one payment</h2><p className="mt-1 text-sm text-[#52616A]">{studentName}</p>
     {saved ? <p role="status" className="my-6 font-medium text-[#17624F]">Change saved. Normal payments continue after this exception.{choice?.target === "opening" ? " The family must still complete enrollment." : ""}</p> : <>
-      {!preview && !error ? <p role="status" className="py-6">Checking payments…</p> : null}
+      {!preview && !error ? <p role="status" className="flex items-center gap-2 py-6"><span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-[#CDD7D2] border-t-[#17624F]" />Checking payments…</p> : null}
       {preview && !confirming ? <div className="mt-5 space-y-4">
         {preview.choices.length ? <>
           <label className="block text-sm font-medium">Payment<select value={selected} onChange={event => { setSelected(event.target.value); setKind("waiver"); }} className="mt-1 min-h-11 w-full rounded-md border border-[#CDD7D2] bg-white px-3">{preview.choices.map(c => <option key={c.key} value={c.key}>{month(c.month)} — {c.target === "opening" ? "opening month" : c.target === "next" ? "next payment" : "unpaid bill"}{c.target !== "opening" ? ` · ${money(c.amountCents,c.currency)}` : ""}</option>)}</select></label>

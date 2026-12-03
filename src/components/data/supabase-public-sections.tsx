@@ -829,8 +829,9 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
     completePaymentHref,
     loginHref,
   });
+  const applicationRestricted = isStudentPreview || isTeacherContext || isStaffForProgram || accountType === "admin" || accountType === "teacher";
   let applicationEligibilityMessage: string | null = null;
-  if (primaryCta.kind === "link" && primaryCta.href === applyHref && isSignedIn && !isTeacherContext && !isStudentPreview) {
+  if (primaryCta.kind === "link" && primaryCta.href === applyHref && isSignedIn && !applicationRestricted) {
     if (eligibilityLoading || !eligibilitySnapshot) {
       applicationEligibilityMessage = "Checking eligibility…";
     } else if (accountType === "parent") {
@@ -847,49 +848,7 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
   }
   const applicationDisabled = Boolean(applicationEligibilityMessage);
   const registrationAction = (
-    isStudentPreview ? (
-      primaryCta.kind === "pill" ? (
-        <div
-          className={cn(
-            "mt-2 flex min-h-12 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold ring-1 md:w-auto md:px-10",
-            primaryCta.tone === "positive"
-              ? "bg-[#E8F7F2] text-[#17624F] ring-[#B9E4D7]"
-              : primaryCta.tone === "warning"
-                ? "bg-[#FFF7E6] text-[#8A5A00] ring-[#F3D28A]"
-                : "bg-[#F6F8F9] text-[#52616A] ring-[#DDE6EA]",
-          )}
-        >
-          {primaryCta.label}
-        </div>
-      ) : primaryCta.kind === "disabled" ? (
-        <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#F6F8F9] px-4 text-center text-sm font-semibold text-[#52616A] ring-1 ring-[#DDE6EA] md:w-auto md:px-10">
-          {primaryCta.label}
-        </div>
-      ) : (
-        <button
-          type="button"
-          disabled
-          className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#248B72] px-4 text-sm font-semibold text-white shadow-[0_10px_22px_rgba(36,139,114,0.24)] md:w-auto md:px-10"
-        >
-          {primaryCta.label}
-        </button>
-      )
-    ) : isTeacherContext || isStaffForProgram || accountType === "admin" ? (
-      <div className="mt-2">
-        <button
-          type="button"
-          onClick={() => void shareProgramLink(slug, program, setToast)}
-          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#17624F] px-4 text-sm font-semibold text-white shadow-[0_10px_22px_rgba(23,98,79,0.2)] md:w-auto md:px-10"
-        >
-          <ShareLinkIcon className="h-4 w-4" />
-          Share Class Link
-        </button>
-      </div>
-    ) : accountType === "teacher" ? (
-      <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#EEF6F8] px-4 text-sm font-semibold text-[#2F6F83] ring-1 ring-[#CFE2E8] md:w-auto md:px-10">
-        Teacher Account
-      </div>
-    ) : primaryCta.kind === "pill" ? (
+    primaryCta.kind === "pill" ? (
       <div
         className={cn(
           "mt-2 flex min-h-12 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold ring-1 md:w-auto md:px-10",
@@ -902,10 +861,10 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
       >
         {primaryCta.label}
       </div>
-    ) : primaryCta.kind === "disabled" ? (
-      <div className="mt-2 flex min-h-12 w-full items-center justify-center rounded-lg bg-[#F6F8F9] px-4 text-center text-sm font-semibold text-[#52616A] ring-1 ring-[#DDE6EA] md:w-auto md:px-10">
+    ) : primaryCta.kind === "disabled" || applicationRestricted ? (
+      <button type="button" disabled className="mt-2 flex min-h-12 w-full cursor-not-allowed items-center justify-center rounded-lg bg-[#DDE7E4] px-4 text-center text-sm font-semibold text-[#6B747B] md:w-auto md:px-10">
         {primaryCta.label}
-      </div>
+      </button>
     ) : applicationDisabled ? (
       <div className="mt-2">
         <button type="button" disabled className="flex min-h-12 w-full cursor-not-allowed items-center justify-center rounded-lg bg-[#DDE7E4] px-4 text-sm font-semibold text-[#6B747B] md:w-auto md:px-10">{primaryCta.label}</button>
@@ -960,9 +919,7 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
               <h1 className="text-2xl font-semibold leading-8 text-[#26323A]">{program.title}</h1>
               {descriptionText ? <p className="mt-2 text-sm leading-7 text-[#52616A]">{descriptionText}</p> : null}
             </div>
-            {isStudentPreview || (!isTeacherContext && !isStaffForProgram && accountType !== 'admin' && accountType !== 'teacher') ? (
-              <div className="border-t border-[#E6ECEF] pt-3">{registrationAction}</div>
-            ) : null}
+            <div className="border-t border-[#E6ECEF] pt-3">{registrationAction}</div>
           </div>
         </section>
 
@@ -1060,11 +1017,11 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
             </section>
 
             <section className="overflow-hidden rounded-[24px] bg-[#17624F] p-4 text-white shadow-[0_16px_34px_rgba(23,98,79,0.20)]">
-              <p className="text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Program Director</p>
+              <p className="text-center text-sm font-medium text-white/80">Program director</p>
               <div className="mt-4 flex flex-col items-center gap-3 text-center">
-                <Avatar src={program.teacher?.avatar_url ?? null} name={teacherName} allowPhoto />
-                <div className="min-w-0">
-                  <h2 className="truncate text-lg font-semibold text-white">{teacherName}</h2>
+                <Avatar src={program.teacher?.avatar_url ?? null} name={teacherName} allowPhoto size="director" />
+                <div className="min-w-0 w-full">
+                  <h2 className="break-words text-lg font-semibold leading-6 text-white">{teacherName}</h2>
                 </div>
               </div>
               {teacherCredentials ? <p className="mt-4 text-center text-sm leading-7 text-white/82">{teacherCredentials}</p> : null}
@@ -4595,8 +4552,7 @@ export function AdminMasjidData({ slug }: { slug: string }) {
         </div>
         <div className="space-y-4 p-4">
           <div>
-            <span className="inline-flex min-h-7 items-center rounded-full bg-[#E7F3F8] px-3 text-xs font-bold uppercase tracking-wide text-[#2F6077]">Masjid Control</span>
-            <h2 className="mt-3 text-2xl font-semibold leading-7 text-[#26323A]">{mosqueSlugLabel(mosque)}</h2>
+            <h2 className="text-2xl font-semibold leading-7 text-[#26323A]">{mosqueSlugLabel(mosque)}</h2>
           </div>
           <div className="divide-y divide-[#E3E8EC] border-t border-[#E3E8EC]">
             <TeacherActionLink href={`/m/${slug}/admin/masjid/information`} icon={<EditClassIcon />} label="Masjid Information" />
@@ -6727,17 +6683,6 @@ function FinanceRowActionMenu({ row, onSelect }: { row: FinanceEnrollmentRow; on
         : null}
     </div>
   );
-}
-
-function ProgramFinanceReports({ slug, programId, mode }: { slug: string; programId: string; mode: "teacher" | "admin" }) {
-  const base = mode === "admin" ? `/m/${slug}/admin/programs` : `/m/${slug}/teacher/classes`;
-  const [selectedReport, setSelectedReport] = useState("finance_summary");
-  const reports = [
-    { type: "finance_summary", title: "Finance summary", text: "Current payment plans, subscriptions, payment counts, and billing dates." },
-    { type: "payment_history", title: "Payment ledger", text: "Every recorded payment with dates, amounts, receipts, and student details." },
-    { type: "finance_exceptions", title: "Billing exceptions", text: "Only records that need staff attention, with the reason clearly identified." },
-  ];
-  return <div className="space-y-4"><div className="grid gap-3 md:grid-cols-3">{reports.map((report) => { const selected = selectedReport === report.type; return <button key={report.type} type="button" onClick={() => setSelectedReport(report.type)} aria-pressed={selected} className={cn("rounded-[20px] border bg-white p-4 text-left text-[#26323A] transition", selected ? "border-[#17624F] ring-2 ring-[#17624F]/15" : "border-[#DFE7E5] hover:border-[#9CCBBC]")}><span className="flex items-center justify-between gap-3"><span className="font-semibold">{report.title}</span><span className={cn("h-4 w-4 shrink-0 rounded-full border", selected ? "border-[5px] border-[#17624F]" : "border-[#AEB9B5]")} /></span><span className="mt-2 block text-sm font-normal leading-5 text-[#657178]">{report.text}</span></button>; })}</div><Link href={`${base}/${programId}/exports?type=${selectedReport}`} className="inline-flex min-h-11 items-center justify-center rounded-full bg-[#17624F] px-5 text-sm font-semibold !text-white no-underline hover:bg-[#124F40]">Prepare selected report</Link></div>;
 }
 
 function FinanceOverviewRow({ label, value, danger = false }: { label: string; value: number; danger?: boolean }) {
@@ -10906,6 +10851,7 @@ function TeacherClassCard({
           <TeacherActionLink href={`${classBasePath}/${program.id}/students`} icon={<StudentsIcon />} label="Students" count={counts?.students} actionCount={counts?.pendingWithdrawals} actionLabel="withdrawal" actionHref={`${classBasePath}/${program.id}/students?view=withdrawals`} />
           {isDirector || permissions?.can_view_applications || permissions?.can_decide_applications ? <TeacherActionLink href={`${classBasePath}/${program.id}/applications`} icon={<ClipboardIcon />} label="Applications" count={counts?.applications} actionCount={counts?.pendingApplications} actionLabel="pending" /> : null}
           {isDirector || permissions?.can_manage_finances ? <TeacherActionLink href={`${classBasePath}/${program.id}/finances`} icon={<FinanceIcon />} label="Finances" /> : null}
+          {isDirector || permissions?.can_view_student_records || permissions?.can_view_applications || permissions?.can_manage_finances ? <TeacherActionLink href={`${classBasePath}/${program.id}/exports`} icon={<ClipboardIcon />} label="Reports" /> : null}
           {isDirector && !archived ? <TeacherActionLink href={`${classBasePath}/${program.id}/instructors`} icon={<InstructorManageIcon />} label="Instructors" count={counts?.instructors} /> : null}
           {!closed && (isDirector || permissions?.can_announce) ? <TeacherActionLink href={`${classBasePath}/${program.id}/announcement`} icon={<MegaphoneIcon />} label="Make Announcement" /> : null}
           <TeacherActionLink href={attendanceHistoryHref(mosqueSlug, program.id, classBasePath)} icon={<AttendanceIcon />} label="Attendance History" />
@@ -13087,15 +13033,17 @@ function Logo({ src, name }: { src: string | null; name: string }) {
   );
 }
 
-export function Avatar({ src, name, allowPhoto = false }: { src: string | null; name: string; allowPhoto?: boolean }) {
+export function Avatar({ src, name, allowPhoto = false, size = "default" }: { src: string | null; name: string; allowPhoto?: boolean; size?: "default" | "director" }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const imageSrc = allowPhoto ? supportedProfileImage(src) : null;
+  const dimensions = size === "director" ? "h-[88px] w-[88px]" : "h-11 w-11";
+  const pixels = size === "director" ? 88 : 44;
   if (imageSrc && failedSrc !== imageSrc) {
-    return <Image src={imageSrc} alt="" width={42} height={42} onError={() => setFailedSrc(imageSrc)} className="h-11 w-11 shrink-0 rounded-full object-cover" />;
+    return <Image src={imageSrc} alt="" width={pixels} height={pixels} onError={() => setFailedSrc(imageSrc)} className={cn(dimensions, "shrink-0 rounded-full object-cover")} />;
   }
 
   return (
-    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#E7F3F8] text-sm font-medium text-[#2F8FB3]">
+    <div className={cn(dimensions, "flex shrink-0 items-center justify-center rounded-full bg-[#E7F3F8] font-medium text-[#2F8FB3]", size === "director" ? "text-2xl" : "text-sm")}>
       {initials(name)}
     </div>
   );
