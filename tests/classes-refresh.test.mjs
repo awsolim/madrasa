@@ -33,16 +33,20 @@ for (const origin of ['http://localhost:3000', 'https://assiddiq.madrasa.ca']) {
           createContext: () => ({ Provider: 'provider' }), useCallback: fn => fn,
           useEffect() {}, useMemo: fn => fn(), useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
         };
-        if (name === 'react/jsx-runtime') return { jsx: (_type, props) => props };
+        if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({type,props}) };
         if (name === 'next/navigation') return {
           usePathname: () => window.location.pathname,
           useSearchParams: () => window.location.searchParams,
         };
         if (name.endsWith('/navigation-paths')) return paths;
+        if (name.endsWith('/navigation-origin')) return { navigationEntryState:()=>({}), navigationReplacementState:()=>({}), attachPendingNavigationOrigin(){}, rememberNavigationOrigin(){} };
+        if (name.endsWith('/client-cache')) return { getCachedSessionSnapshot:()=>({user:{id:'teacher'}}) };
+        if (name.endsWith('/support-view/portal-runtime')) return { supportPortalRuntime:()=>null };
         throw new Error(`Unexpected dependency ${name}`);
       },
     });
-    const { value } = exports.WorkspaceNavigationProvider({ slug: 'assiddiq', section: 'teacher', children: null });
+    const wrapper=exports.WorkspaceNavigationProvider({ slug: 'assiddiq', section: 'teacher', children: null });
+    const { value }=wrapper.type(wrapper.props).props;
     assert.equal(value.navigate('/m/assiddiq/teacher/classes?tab=mine'), true);
     assert.deepEqual(events, ['tareeqah:workspace-reselect']);
     events.length = 0;

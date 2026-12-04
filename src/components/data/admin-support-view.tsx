@@ -1,0 +1,61 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useSessionUserId } from "@/hooks/use-notification-counts";
+import { useHideMobileChromeWhileMounted, useModalFocusTrap } from "@/hooks/use-modal-behavior";
+import { loadCachedSession } from "@/lib/client-cache";
+import { useWorkspacePathname, useWorkspaceRouter } from "@/components/layout/workspace-navigation";
+import { previousNavigationOrigin } from "@/lib/navigation-origin";
+import { supportUuid } from "@/lib/support-view/uuid";
+
+export function AdminSupportView({ slug, profileId }: { slug: string; profileId: string }) {
+  const viewerId = useSessionUserId();
+  return viewerId ? <SupportFrame key={`${slug}:${profileId}:${viewerId}`} slug={slug} profileId={profileId} viewerId={viewerId} /> : <p role="status" className="p-5">Checking admin access…</p>;
+}
+
+function SupportFrame({ slug, profileId, viewerId }: { slug: string; profileId: string; viewerId: string }) {
+  const router = useWorkspaceRouter(), pathname = useWorkspacePathname();
+  const frame = useRef<HTMLIFrameElement>(null), container = useRef<HTMLDivElement>(null);
+  const [name, setName] = useState("account");
+  function exit() {
+    if (previousNavigationOrigin(pathname,viewerId)) router.back();
+    else router.replace(`/m/${slug}/admin/students`);
+  }
+  useHideMobileChromeWhileMounted();
+  useModalFocusTrap(container,true,exit);
+  useEffect(() => {
+    let active = true;
+    async function receive(event: MessageEvent) {
+      if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow || event.data?.type !== "madrasa:support-read") return;
+      const { requestId, programId, portal } = event.data;
+      if (typeof requestId !== "string" || requestId.length > 80) return;
+      const source = event.source as Window;
+      if (portal !== true && (portal !== false || typeof programId !== "string" || !supportUuid(programId))) {
+        source.postMessage({ type: "madrasa:support-result", requestId, status: 400, body: { error: "Invalid class selection. Close this view and open the class again." } },window.location.origin);
+        return;
+      }
+      try {
+        const session = await loadCachedSession();
+        if (!active || session?.user.id !== viewerId) throw new Error("Please sign in again.");
+        const query = portal === true ? "portal=1" : `programId=${encodeURIComponent(programId)}`;
+        const response = await fetch(`/api/mosques/${encodeURIComponent(slug)}/support-view/${encodeURIComponent(profileId)}?${query}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
+        const body = await response.json();
+        if (!active || source !== frame.current?.contentWindow) return;
+        if (response.ok && portal && typeof body.profile?.full_name === "string") setName(body.profile.full_name);
+        source.postMessage({ type: "madrasa:support-result", requestId, status: response.status, body },window.location.origin);
+      } catch {
+        if (active) source.postMessage({ type: "madrasa:support-result", requestId, status: 503, body: { error: "Account view unavailable. Close and try again." } },window.location.origin);
+      }
+    }
+    const listener = (event: MessageEvent) => { void receive(event); };
+    window.addEventListener("message",listener);
+    return () => { active = false; window.removeEventListener("message",listener); };
+  },[slug,profileId,viewerId]);
+  if (typeof document === "undefined") return null;
+  return createPortal(<div ref={container} role="dialog" aria-modal="true" aria-labelledby="support-view-title" tabIndex={-1} className="fixed inset-0 z-[2147483647] flex flex-col bg-white text-[#26323A] outline-none">
+    <header className="shrink-0 border-b border-[#C9D5CE] bg-[#F4E9CC] px-4 pb-3 pt-[max(12px,env(safe-area-inset-top))]">
+      <div className="flex items-center justify-between gap-3"><div className="min-w-0"><h1 id="support-view-title" className="break-words font-semibold">Viewing {name}</h1><p className="mt-0.5 text-xs text-[#63583C]">Actual portal · Read only · Signed in as admin</p></div><button type="button" onClick={exit} className="press-feedback min-h-11 shrink-0 rounded-md border border-[#B9C3C8] bg-white px-4 font-semibold">Exit</button></div>
+    </header>
+    <iframe ref={frame} tabIndex={0} title="Member portal, read only" src={`/support-view/${encodeURIComponent(slug)}/${encodeURIComponent(profileId)}`} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" className="min-h-0 w-full flex-1 border-0" />
+  </div>,document.body);
+}

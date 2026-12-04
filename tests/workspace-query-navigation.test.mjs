@@ -29,9 +29,11 @@ test('replacing a student deep link updates Next search params while retaining i
   if(name.endsWith('/navigation-paths'))return paths;
   if(name.endsWith('/navigation-origin'))return origins;
   if(name.endsWith('/client-cache'))return{getCachedSessionSnapshot:()=>({user:{id:'admin'}})};
+  if(name.endsWith('/support-view/portal-runtime'))return{supportPortalRuntime:()=>null};
   throw Error(name);
  }});
- const provider=exports.WorkspaceNavigationProvider({slug:'demo',section:'admin',children:null});
+ const wrapperElement=exports.WorkspaceNavigationProvider({slug:'demo',section:'admin',children:null});
+ const provider=wrapperElement.type(wrapperElement.props);
  const clean='/m/demo/admin/programs/11111111-1111-1111-1111-111111111111/finances';
  assert.equal(provider.props.value.navigate(clean,true,false),true);
  assert.equal(window.location.search,'');

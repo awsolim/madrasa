@@ -23,6 +23,7 @@ import { friendlyErrorMessage } from "@/lib/errors";
 import { getCachedSessionSnapshot, loadCachedSession } from "@/lib/client-cache";
 import { invalidatePrivateSnapshots, readPrivatePage, writePrivatePage } from "@/lib/query-cache";
 import { loadStudentInboxSnapshot } from "@/lib/student-inbox-data";
+import { supportPortalRuntime } from "@/lib/support-view/portal-runtime";
 import { buildAnnouncementThreads, buildNoteThreads } from "@/lib/messages/threads";
 import {
   markNotificationsSeen,
@@ -1251,6 +1252,7 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
   const unreadNoteCount = notes.filter((note) => !note.seen_at).length;
 
   function markRequestsSeenOptimistically(keys: string[]) {
+    if (supportPortalRuntime()) return;
     if (!keys.length) {
       return;
     }
@@ -1318,6 +1320,7 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
 
   async function openThread(thread: StudentInboxThread) {
     setSelectedThread(thread);
+    if (supportPortalRuntime()) return;
     const supabase = createSupabaseBrowserClient();
     const now = new Date().toISOString();
 
@@ -1440,8 +1443,8 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
         },
       }));
 
-    let olderReceiptsPersisted = true;
-    if (visibleOlderAnnouncements.length) {
+    let olderReceiptsPersisted = !supportPortalRuntime();
+    if (visibleOlderAnnouncements.length && !supportPortalRuntime()) {
       const { error: olderReceiptError } = await supabase.from("program_announcement_receipts").upsert(
         visibleOlderAnnouncements.map((announcement) => ({
           announcement_id: announcement.id,
@@ -1510,8 +1513,8 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
 
     const now = new Date().toISOString();
     const olderNoteIds = (olderRows ?? []).filter((note) => !note.seen_at).map((note) => note.id);
-    let olderNotesPersisted = true;
-    if (olderNoteIds.length) {
+    let olderNotesPersisted = !supportPortalRuntime();
+    if (olderNoteIds.length && !supportPortalRuntime()) {
       const { error: notesRpcError } = await supabase.rpc("mark_program_student_notes_seen", { note_ids: olderNoteIds });
       if (notesRpcError) {
         console.error("Failed to persist note seen state:", notesRpcError.message);

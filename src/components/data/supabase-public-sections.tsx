@@ -2,6 +2,7 @@
 
 "use client";
 import { AdminNotifications } from "@/components/data/admin-notifications";
+import { filterAdminMembers, memberClasses, type MemberRoleFilter, type MemberActivityFilter } from "@/lib/admin-member-directory";
 
 import { AccountConnectionError } from "@/components/auth/account-connection-error";
 import { DeviceAccountSwitcher } from "@/components/auth/device-account-switcher";
@@ -819,6 +820,7 @@ export function ProgramDetailData({ slug, programId, section = "public" }: { slu
   const primaryCta = getProgramPrimaryCta({
     fields: toProgramStatusFields(program),
     isSignedIn,
+    accountType,
     isEnrolled,
     requestStatus,
     paymentDue: requestStatus === "approved" && !isEnrolled,
@@ -1254,7 +1256,7 @@ export function ProgramApplyData({ slug, programId }: { slug: string; programId:
       const requestableStudentIds = selectedChildIds.filter((studentId) => {
         const status = parentApplicantStatuses[studentId];
         const applicant = studentId === currentUserId ? selfProfile : parentChildren.find((item) => item.id === studentId);
-        return Boolean(applicant) && isProfileEligibleForProgram(applicant, program).eligible && !status?.enrolled && status?.requestStatus !== "pending" && status?.requestStatus !== "waitlisted";
+        return Boolean(applicant) && isProfileEligibleForProgram(applicant, program).eligible && !status?.enrolled && status?.requestStatus !== "pending" && status?.requestStatus !== "waitlisted" && status?.requestStatus !== "approved";
       });
 
       if (requestableStudentIds.length === 0) {
@@ -1282,6 +1284,8 @@ export function ProgramApplyData({ slug, programId }: { slug: string; programId:
             approved_price_monthly_cents: null,
             approved_price_annual_cents: null,
             payment_bypassed: false,
+            payment_bypass_external: false,
+            payment_terms_id: null,
             admission_completed_at: null,
             student_dismissed_at: null,
             teacher_dismissed_at: null,
@@ -1352,6 +1356,8 @@ export function ProgramApplyData({ slug, programId }: { slug: string; programId:
           approved_price_monthly_cents: null,
           approved_price_annual_cents: null,
           payment_bypassed: false,
+          payment_bypass_external: false,
+          payment_terms_id: null,
           admission_completed_at: null,
           student_dismissed_at: null,
           teacher_dismissed_at: null,
@@ -1391,11 +1397,11 @@ export function ProgramApplyData({ slug, programId }: { slug: string; programId:
     router.replace(`/m/${slug}/portal/classes?tab=applications&submitted=1`);
   }
 
-  const blockedMessage = isEnrolled
+  const blockedMessage = accountType !== "parent" && isEnrolled
     ? "You're already enrolled in this class."
-    : requestStatus === "pending"
+    : accountType !== "parent" && requestStatus === "pending"
       ? "Your application is pending review."
-      : requestStatus === "waitlisted"
+      : accountType !== "parent" && requestStatus === "waitlisted"
         ? "You're on the waitlist for this class."
         : accountType === "student" && !selfEligibility.eligible
           ? (selfEligibility.reason ?? "This class is not available for this profile.")
@@ -5168,13 +5174,15 @@ type AdminMember = MosqueMembership & {
   synthetic?: boolean;
 };
 type AdminMemberActivity = { profileId: string; hasAccount: boolean; lastActiveAt: string | null; activeDays30: number };
-type AdminMemberUsageFilter = "all" | "accounts" | "active7" | "active30" | "unrecorded";
+type AdminMemberUsageFilter = MemberActivityFilter;
 
 export function AdminMembersData({ slug }: { slug: string }) {
   const [members, setMembers] = useState<AdminMember[]>([]);
   const [memberActivity, setMemberActivity] = useState<Record<string, AdminMemberActivity>>({});
   const [memberActivityAvailable, setMemberActivityAvailable] = useState(true);
-  const [activeType, setActiveType] = useState<"student" | "parent" | "teacher" | "admin">("student");
+  const [activeType, setActiveType] = useState<MemberRoleFilter>("all");
+  const [search, setSearch] = useState("");
+  const [classFilter, setClassFilter] = useState("all");
   const [usageFilter, setUsageFilter] = useState<AdminMemberUsageFilter>("all");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -5285,7 +5293,7 @@ export function AdminMembersData({ slug }: { slug: string }) {
           parentProfile: parentByChildId.get(membership.profile_id) ?? null,
           childProfiles: childrenByParentId.get(membership.profile_id) ?? [],
         }))
-        .filter((membership) => membership.profile?.account_type === membership.role || membership.role === "teacher");
+        .filter((membership) => membership.profile?.account_type === membership.role || membership.role === "teacher" || membership.role === "student" && membership.profile?.account_type === "child");
     const existingMembershipProfileIds = new Set(membershipMembers.map((membership) => membership.profile_id));
     const syntheticTeacherMembers: AdminMember[] = Array.from(teacherContextsByProfileId.entries())
       .filter(([profileId]) => !existingMembershipProfileIds.has(profileId))
@@ -5310,7 +5318,21 @@ export function AdminMembersData({ slug }: { slug: string }) {
       }))
       .filter((member) => !member.profile || member.profile.account_type === "teacher");
 
-    setMembers([...membershipMembers, ...syntheticTeacherMembers]);
+    const knownIds = new Set([...membershipMembers, ...syntheticTeacherMembers].map(member => member.profile_id));
+    // Legacy class/family records can exist without a matching account type or
+    // active membership. Keep them discoverable without granting any access.
+    const linkedFamilyMembers: AdminMember[] = profiles.flatMap(profile => {
+      if (knownIds.has(profile.id) || profile.account_type === "teacher" || profile.account_type === "admin") return [];
+      const enrolled = enrollmentContextsByStudentId.get(profile.id) ?? [];
+      const children = childrenByParentId.get(profile.id) ?? [];
+      const parent = parentByChildId.get(profile.id) ?? null;
+      if (!enrolled.length && !children.length && !parent) return [];
+      return [{ id: `linked-family:${profile.id}`, mosque_id: snapshot.mosqueId ?? "", profile_id: profile.id,
+        role: profile.account_type === "parent" || children.length > 0 ? "parent" : "student", status: "linked",
+        teacher_approval_status: null, teacher_approval_reviewed_by: null, teacher_approval_reviewed_at: null, can_create_programs: false,
+        created_at: profile.created_at, updated_at: profile.updated_at, profile, enrollmentContexts: enrolled, teacherClassContexts: [], parentProfile: parent, childProfiles: children, synthetic: true }];
+    });
+    setMembers([...membershipMembers, ...syntheticTeacherMembers, ...linkedFamilyMembers]);
     setLoading(false);
   }
 
@@ -5377,68 +5399,63 @@ export function AdminMembersData({ slug }: { slug: string }) {
   }
 
   const tabs: Array<{ id: typeof activeType; label: string }> = [
+    { id: "all", label: "All" },
     { id: "student", label: "Students" },
     { id: "parent", label: "Parents" },
     { id: "teacher", label: "Teachers" },
     { id: "admin", label: "Admins" },
   ];
-  const roleMembers =
-    activeType === "student"
-      ? members.filter((member) => member.role === "student" || (member.role === "parent" && (member.enrollmentContexts?.length ?? 0) > 0))
-      : members.filter((member) => member.role === activeType);
-  const now = Date.now();
-  const visibleMembers = roleMembers.filter((member) => {
-    const activity = memberActivity[member.profile_id];
-    if (usageFilter === "accounts") return activity?.hasAccount === true;
-    if (usageFilter === "unrecorded") return activity?.hasAccount === true && !activity.lastActiveAt;
-    if (usageFilter === "active7" || usageFilter === "active30") {
-      if (!activity?.lastActiveAt) return false;
-      const days = usageFilter === "active7" ? 7 : 30;
-      return now - new Date(activity.lastActiveAt).getTime() < days * 24 * 60 * 60 * 1000;
-    }
-    return true;
-  });
+  const visibleMembers = filterAdminMembers(members, { role: activeType, search, classId: classFilter, activity: memberActivityAvailable ? usageFilter : "all", activityById: memberActivity });
+  const classOptions = Array.from(new Map(members.flatMap(member => memberClasses(member, members)).map(program => [program.id, program])).values()).sort((a, b) => a.title.localeCompare(b.title));
+  const hasFilters = Boolean(search || activeType !== "all" || classFilter !== "all" || usageFilter !== "all");
 
   return (
     <section className="space-y-4 bg-[var(--workspace)] p-4">
       <EditorToast toast={toast} onClose={() => setToast(null)} />
       {error ? <div className="border border-[#F4C7C1] bg-[#FDEDEA] px-4 py-3 text-sm text-[#A4352A]">{error}</div> : null}
-      <div className="grid grid-cols-4 gap-1.5">
+      <div className="relative">
+        <input type="search" aria-label="Search members" placeholder="Search name, email, phone or family" value={search} onChange={event => setSearch(event.target.value)} className="min-h-12 w-full rounded-md border border-[#CAD4D8] bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-[#17624F]" />
+      </div>
+      <div className="grid grid-cols-5 border-b border-[#D6DCE0]" aria-label="Member type">
         {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => setActiveType(tab.id)}
+            aria-pressed={activeType === tab.id}
             className={cn(
-              "min-h-8 rounded-full px-1.5 text-[11px] font-semibold leading-tight",
-              activeType === tab.id ? "bg-[#17624F] text-white" : "bg-[#F1F4F5] text-[#5C6870]",
+              "press-feedback min-h-11 border-b-2 px-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[#17624F]",
+              activeType === tab.id ? "border-[#17624F] text-[#17624F]" : "border-transparent text-[#5C6870]",
             )}
           >
             {tab.label}
           </button>
         ))}
       </div>
-      <div className="flex items-center justify-between gap-3 border-y border-[#E1E7E9] py-3">
-        <label htmlFor="member-usage-filter" className="text-xs font-semibold text-[#52616A]">Account activity</label>
-        <select id="member-usage-filter" value={usageFilter} disabled={!memberActivityAvailable} onChange={(event) => setUsageFilter(event.target.value as AdminMemberUsageFilter)} className="h-9 max-w-[190px] rounded-full border border-[#CAD4D8] bg-white px-3 text-xs font-semibold text-[#26323A] outline-none focus:border-[#17624F] disabled:opacity-50">
-          <option value="all">All profiles</option>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="min-w-0 text-xs font-medium text-[#52616A]">Class<select aria-label="Filter members by class" value={classFilter} onChange={event => setClassFilter(event.target.value)} className="mt-1 min-h-11 w-full min-w-0 rounded-md border border-[#CAD4D8] bg-white px-2 text-sm text-[#26323A] focus-visible:outline-2 focus-visible:outline-[#17624F]"><option value="all">All classes</option>{classOptions.map(program => <option key={program.id} value={program.id}>{program.title}</option>)}</select></label>
+        <label htmlFor="member-usage-filter" className="min-w-0 text-xs font-medium text-[#52616A]">Account activity
+        <select id="member-usage-filter" value={usageFilter} disabled={!memberActivityAvailable} onChange={(event) => setUsageFilter(event.target.value as AdminMemberUsageFilter)} className="mt-1 min-h-11 w-full min-w-0 rounded-md border border-[#CAD4D8] bg-white px-2 text-sm text-[#26323A] focus-visible:outline-2 focus-visible:outline-[#17624F] disabled:opacity-50">
+          <option value="all">Any activity</option>
           <option value="accounts">Has an app account</option>
           <option value="active7">Active in 7 days</option>
           <option value="active30">Active in 30 days</option>
           <option value="unrecorded">No recorded activity</option>
         </select>
+        </label>
       </div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-[#8A949B]">Showing {visibleMembers.length} result{visibleMembers.length === 1 ? "" : "s"}</p>
+      <div className="flex items-center justify-between gap-2"><p role="status" className="text-sm text-[#657178]">{visibleMembers.length} member{visibleMembers.length === 1 ? "" : "s"}{hasFilters ? " found" : ""}</p>{hasFilters ? <button type="button" onClick={() => { setSearch(""); setActiveType("all"); setClassFilter("all"); setUsageFilter("all"); }} className="press-feedback min-h-11 text-sm font-semibold text-[#17624F] underline underline-offset-4">Clear filters</button> : null}</div>
       {visibleMembers.length === 0 ? (
-        <MiniEmpty text={`No active ${activeType} members found.`} />
+        <MiniEmpty text={hasFilters ? "No matching members. Try another spelling or clear the filters." : "No members found."} />
       ) : (
         <div className="divide-y divide-[#E6EAED] bg-white">
           {visibleMembers.map((member) => (
             <AdminMemberRow
               key={member.id}
+              slug={slug}
               member={member}
               activity={memberActivity[member.profile_id]}
-              viewType={activeType}
+              viewType={activeType === "all" ? member.role as "student" | "parent" | "teacher" | "admin" : activeType}
               busyId={busyId}
               onRequestToggleTeacherCreation={() => setPermissionTarget({ type: "class_creation", member, enabled: !member.can_create_programs })}
               onRequestToggleFinance={(context) => setPermissionTarget({ type: "finance", member, context, enabled: !context.assignment.can_manage_finances })}
@@ -5458,6 +5475,7 @@ export function AdminMembersData({ slug }: { slug: string }) {
 }
 
 function AdminMemberRow({
+  slug,
   member,
   activity,
   viewType,
@@ -5465,6 +5483,7 @@ function AdminMemberRow({
   onRequestToggleTeacherCreation,
   onRequestToggleFinance,
 }: {
+  slug: string;
   member: AdminMember;
   activity?: AdminMemberActivity;
   viewType: "student" | "parent" | "teacher" | "admin";
@@ -5475,11 +5494,12 @@ function AdminMemberRow({
   const [expanded, setExpanded] = useState(false);
   const name = member.profile?.full_name || member.profile?.email || (member.role === "teacher" ? "Assigned teacher" : "Unnamed member");
   const isStudentView = viewType === "student";
-  const isChildStudent = isStudentView && Boolean(member.parentProfile);
+  const isChildStudent = isStudentView && (member.profile?.account_type === "child" || Boolean(member.parentProfile));
   const roleLabel = isStudentView ? (isChildStudent ? "Child Student" : "Adult Student") : member.role === "parent" ? "Parent" : member.role === "teacher" ? "Teacher" : "Admin";
   const enrollmentContexts = member.enrollmentContexts ?? [];
   const teacherClassContexts = member.teacherClassContexts ?? [];
   const childProfiles = member.childProfiles ?? [];
+  const supportProfileId = isChildStudent ? member.parentProfile?.id : member.status !== "linked" && ["parent", "student"].includes(member.profile?.account_type ?? "") ? member.profile_id : null;
   const activityLabel = !activity
     ? "Activity unavailable"
     : !activity.hasAccount
@@ -5493,8 +5513,9 @@ function AdminMemberRow({
       <div className="flex items-center gap-3 py-3">
         <Avatar src={member.profile?.avatar_url ?? null} name={name} allowPhoto={canHaveProfilePhoto(member.profile?.account_type)} />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[15px] font-semibold leading-5 text-[#26323A]">{name}</h3>
-          <p className="mt-0.5 truncate text-xs font-medium text-[#7B858C]">{roleLabel} · {activityLabel}</p>
+          <h3 className="break-words text-[15px] font-semibold leading-5 text-[#26323A]">{name}</h3>
+          <p className="mt-0.5 text-xs font-medium text-[#7B858C]">{roleLabel} · {member.status === "linked" && member.profile?.account_type !== "child" ? "Account incomplete" : activityLabel}</p>
+          {isChildStudent && member.parentProfile ? <p className="mt-1 break-words text-xs text-[#657178]">Parent: {member.parentProfile.full_name || member.parentProfile.email}</p> : viewType === "parent" && childProfiles.length ? <p className="mt-1 break-words text-xs text-[#657178]">Children: {childProfiles.map(child => child.full_name || "Child").join(", ")}</p> : null}
         </div>
         <button
           type="button"
@@ -5540,6 +5561,8 @@ function AdminMemberRow({
               <RequestDetail label="App account" value={!activity ? "Unavailable" : activity.hasAccount ? "Registered" : "None"} singleLine />
               <RequestDetail label="Last active" value={!activity ? "Unavailable" : activity.lastActiveAt ? formatMemberActivityDate(activity.lastActiveAt) : "No recorded activity"} singleLine />
             </dl>
+            {member.status === "linked" && member.profile?.account_type !== "child" ? <p className="mt-3 border-l-2 border-[#B58122] pl-3 text-sm text-[#815B13]">Account membership incomplete. Listed through class or family records.</p> : null}
+            {supportProfileId ? <TransitionLink href={`/m/${slug}/admin/students/${supportProfileId}/view`} label="View as user" className="press-feedback mt-3 inline-flex min-h-11 items-center rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] hover:bg-[#F0F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">{isChildStudent ? "View parent account" : "View as user"}</TransitionLink> : null}
             {isStudentView && member.parentProfile ? (
               <div className="mt-3 rounded-[18px] bg-[#F7FAFB] px-4 py-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-[#7B858C]">Parent</p>
@@ -9175,12 +9198,14 @@ function ChildEnrollmentSelector({
         {childrenProfiles.map((child) => {
           const status = statuses[child.id];
           const eligibility = isProfileEligibleForProgram(child, program);
-          const locked = status?.enrolled || status?.requestStatus === "pending" || status?.requestStatus === "waitlisted" || !eligibility.eligible;
+          const locked = status?.enrolled || status?.requestStatus === "pending" || status?.requestStatus === "waitlisted" || status?.requestStatus === "approved" || !eligibility.eligible;
           const checked = selectedChildIds.includes(child.id);
           const detail = status?.enrolled
             ? "Already enrolled"
             : status?.requestStatus === "pending"
               ? "Pending review"
+              : status?.requestStatus === "approved"
+                ? "Approved — complete registration in Applications"
               : status?.requestStatus === "waitlisted"
                 ? "Waitlisted"
                 : eligibility.eligible

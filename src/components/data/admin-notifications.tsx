@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ApplicationReviewOverlay } from "@/components/data/application-review";
 import { TransitionLink } from "@/components/layout/transition-link";
 import { useWorkspacePathname, useWorkspaceRouter } from "@/components/layout/workspace-navigation";
@@ -11,6 +11,7 @@ import { mergeAdminNotifications, type AdminNotification, type AdminNotification
 import { invalidateQueryPrefix, useCachedQuery } from "@/lib/query-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { workspacePath } from "@/lib/navigation-paths";
 
 export function AdminNotifications({ slug }: { slug: string }) {
   const userId = useSessionUserId();
@@ -20,6 +21,7 @@ export function AdminNotifications({ slug }: { slug: string }) {
 function AdminNotificationCenter({ slug, userId }: { slug: string; userId: string }) {
   const counts = useAdminNotificationCounts(slug);
   const searchParams = useSearchParams();
+  const nextPathname = workspacePath(usePathname(), slug);
   const pathname = useWorkspacePathname();
   const router = useWorkspaceRouter();
   const queryView = searchParams.get("notifications");
@@ -32,11 +34,14 @@ function AdminNotificationCenter({ slug, userId }: { slug: string; userId: strin
   // Choose once when counts arrive; opening an item must not switch views.
   if (selection === null && counts.loaded) setSelection(defaultFilter);
   useEffect(() => {
-    if (!pathname.endsWith("/admin/masjid") || !counts.loaded || queryView === "attention" || queryView === "recent") return;
+    // Cached primary pages remain mounted. During a Next-managed transition,
+    // the router's destination can render before our browser URL subscriber
+    // catches up; the old Masjid panel must not replace that new destination.
+    if (nextPathname !== pathname || !pathname.endsWith("/admin/masjid") || !counts.loaded || queryView === "attention" || queryView === "recent") return;
     const query = new URLSearchParams(searchParams.toString());
     query.set("notifications", selection ?? defaultFilter);
     router.replace(`${pathname}?${query}`, { scroll: false });
-  }, [counts.loaded, queryView, searchParams, selection, defaultFilter, router, pathname]);
+  }, [counts.loaded, queryView, searchParams, selection, defaultFilter, router, pathname, nextPathname]);
   function selectView(value: "attention" | "recent") {
     setSelection(value);
     const query = new URLSearchParams(searchParams.toString());

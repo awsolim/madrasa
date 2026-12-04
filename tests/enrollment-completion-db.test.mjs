@@ -38,6 +38,11 @@ before(async () => {
     insert into program_payment_terms(id,enrollment_request_id,program_id,student_profile_id,payment_type,status,amount_cents)
       values ('${id(8)}','${id(5)}','${id(1)}','${id(6)}','monthly','payment_required',10000);
     insert into enrollment_request_tracks(enrollment_request_id,program_track_id) values ('${id(5)}','${id(3)}'),('${id(5)}','${id(4)}');`);
+  await db.exec(`create function auth.uid() returns uuid language sql stable as $$select null::uuid$$;
+    create function can_decide_program_applications(uuid) returns boolean language sql stable as $$select false$$;
+    create function can_manage_program(uuid) returns boolean language sql stable as $$select false$$;
+    create function is_parent_of_child(uuid,uuid,uuid) returns boolean language sql stable as $$select false$$;`);
+  await db.exec(await read('20261204060307_protect_family_application_decisions.sql'));
 });
 after(() => db.close());
 async function isolated(fn) { await db.exec('begin'); try { await fn(); } finally { await db.exec('rollback'); } }

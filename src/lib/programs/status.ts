@@ -198,6 +198,7 @@ export type ProgramPrimaryCta =
 export function getProgramPrimaryCta(input: {
   fields: ProgramStatusFields;
   isSignedIn: boolean;
+  accountType?: string | null;
   isEnrolled: boolean;
   requestStatus: string | null;
   paymentDue: boolean;
@@ -218,16 +219,19 @@ export function getProgramPrimaryCta(input: {
     return { kind: "link", label: "Log in to apply", href: loginHref };
   }
 
-  if (isEnrolled) {
+  // A parent's own registration is one applicant, not the whole family.
+  // Individual enrollment/application locks belong in the student selector.
+  const familyApplication = input.accountType === "parent";
+  if (isEnrolled && !familyApplication) {
     return { kind: "link", label: "View Enrollment", href: viewEnrollmentHref };
   }
-  if (requestStatus === "approved" && paymentDue) {
+  if (requestStatus === "approved" && paymentDue && !familyApplication) {
     return { kind: "link", label: "Complete Payment", href: completePaymentHref };
   }
-  if (requestStatus === "pending") {
+  if (requestStatus === "pending" && !familyApplication) {
     return { kind: "pill", label: "Application Submitted", tone: "warning" };
   }
-  if (requestStatus === "waitlisted") {
+  if (requestStatus === "waitlisted" && !familyApplication) {
     return { kind: "pill", label: "Waitlisted", tone: "warning" };
   }
 

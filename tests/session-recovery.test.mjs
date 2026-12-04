@@ -19,6 +19,7 @@ test('development module reloads reuse one browser client and keep projects sepa
     if (name.endsWith('/device-store')) return { readDeviceAccounts: () => null, rememberDeviceSession() {}, removeDeviceAccount() {} };
     if (name.endsWith('/env')) return { getSupabasePublicEnv: () => ({ url, anonKey: 'public-test' }) };
     if (name.endsWith('/fetch-with-timeout')) return { fetchWithTimeout: () => () => {} };
+    if (name.endsWith('/support-view/portal-runtime')) return { supportPortalRuntime: () => null };
     throw new Error(name);
   } });
   function reload() { context.exports = {}; vm.runInContext(`(function() { ${clientCode}\n})()`, context); return context.exports.createSupabaseBrowserClient(); }

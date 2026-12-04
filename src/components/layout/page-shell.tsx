@@ -10,6 +10,7 @@ import { MasjidActivityTracker } from "@/components/monitoring/masjid-activity-t
 import { PushNotificationManager } from "@/components/pwa/push-notification-manager";
 import { InstallReminder } from "@/components/pwa/install-reminder";
 import { FamilyProfileCompletion } from "@/components/auth/family-profile-completion";
+import { supportPortalRuntime } from "@/lib/support-view/portal-runtime";
 
 import { workspaceNavItems } from "@/lib/navigation-paths";
 
@@ -29,6 +30,7 @@ export function AppChrome({
   slug: string;
 }) {
   const defaultNav = workspaceNavItems(slug, section);
+  const support = Boolean(supportPortalRuntime());
   const resolvedNav = navItems ?? defaultNav;
   const resolvedMobileNav = mobileNavItems ?? resolvedNav;
   const notificationSettingsHref = section === "admin"
@@ -38,20 +40,17 @@ export function AppChrome({
       : `/m/${slug}/portal/account`;
   return (
     <WorkspaceNavigationProvider slug={slug} section={section}>
-      <PrimaryNavPrefetch slug={slug} section={section} />
-      <NavigationDiagnostics />
-      <MasjidActivityTracker slug={slug} />
-      <InstallReminder slug={slug} settingsHref={notificationSettingsHref} />
-      {section !== "public" ? <PushNotificationManager settingsHref={notificationSettingsHref} /> : null}
+      <FamilyProfileCompletion slug={slug} required>
+      {!support ? <><PrimaryNavPrefetch slug={slug} section={section} /><NavigationDiagnostics /><MasjidActivityTracker slug={slug} /><InstallReminder slug={slug} settingsHref={notificationSettingsHref} />{section !== "public" ? <PushNotificationManager settingsHref={notificationSettingsHref} /> : null}</> : null}
       <AppTopBar appName={defaultAppName} mosqueSlug={slug} homeHref={resolvedNav[0]?.href ?? `/m/${slug}/programs`} navItems={resolvedNav} mobileNavItems={resolvedMobileNav} />
       <MobileBottomNav mosqueSlug={slug} navItems={resolvedNav} mobileNavItems={resolvedMobileNav} />
       <DesktopSidebar appName={defaultAppName} mosqueSlug={slug} homeHref={resolvedNav[0]?.href ?? `/m/${slug}/programs`} navItems={resolvedNav} mobileNavItems={resolvedMobileNav} section={section} />
       <div className="md:min-h-screen md:bg-[var(--workspace)] md:pl-72">
         <div className="md:min-h-screen md:overflow-hidden md:bg-transparent">
-          <FamilyProfileCompletion slug={slug} />
           <PageTransitionFrame><WorkspacePages slug={slug} section={section}>{children}</WorkspacePages></PageTransitionFrame>
         </div>
       </div>
+      </FamilyProfileCompletion>
     </WorkspaceNavigationProvider>
   );
 }

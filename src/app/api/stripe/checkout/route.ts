@@ -52,6 +52,19 @@ export async function POST(request: Request) {
     if (!ownsRequest) {
       return Response.json({ error: "You cannot pay for this request." }, { status: 403 });
     }
+    if (enrollmentRequest.student_profile_id !== user.id) {
+      const { data: familyLink, error: familyError } = await supabase
+        .from("parent_child_links")
+        .select("id")
+        .eq("parent_profile_id", user.id)
+        .eq("child_profile_id", enrollmentRequest.student_profile_id)
+        .eq("mosque_id", enrollmentRequest.mosque_id)
+        .maybeSingle();
+      if (familyError) throw familyError;
+      if (!familyLink) {
+        return Response.json({ error: "This child is no longer linked to your account." }, { status: 403 });
+      }
+    }
 
     if (enrollmentRequest.status !== "approved") {
       return Response.json({ error: "This request has not been approved yet." }, { status: 409 });
@@ -60,7 +73,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "This registration has already been completed." }, { status: 409 });
     }
 
-    const [{ data: program }, { data: mosque }, { data: profile, error: profileError }, { data: existingSubscription }] = await Promise.all([
+    const [{ data: program, error: programError }, { data: mosque, error: mosqueError }, { data: profile, error: profileError }, { data: existingSubscription, error: subscriptionError }] = await Promise.all([
       supabase.from("programs").select("*").eq("id", enrollmentRequest.program_id).maybeSingle(),
       supabase.from("mosques").select("*").eq("id", enrollmentRequest.mosque_id).maybeSingle(),
       supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
@@ -72,8 +85,12 @@ export async function POST(request: Request) {
         .maybeSingle(),
     ]);
 
+    if (programError || mosqueError || subscriptionError) throw programError || mosqueError || subscriptionError;
     if (!program || !mosque) {
       return Response.json({ error: "Class payment details could not be loaded." }, { status: 404 });
+    }
+    if (program.mosque_id !== enrollmentRequest.mosque_id) {
+      return Response.json({ error: "This registration does not belong to this masjid." }, { status: 409 });
     }
     if(profileError)throw profileError;
     if (!hasCompleteEnrollmentProfile(profile)) {
@@ -93,10 +110,10 @@ export async function POST(request: Request) {
       return Response.json({ error: "Payment is not required for this registration." }, { status: 409 });
     }
 
-    // Only a genuinely live subscription blocks a new checkout attempt — "checkout_started"
-    // (an abandoned prior attempt) or a since-ended subscription should not.
-    if (existingSubscription && ["active", "trialing"].includes(existingSubscription.status?.toLowerCase() ?? "")) {
-      return Response.json({ error: "An active subscription already exists for this registration." }, { status: 409 });
+    // Unpaid renewals must use payment recovery, not create a second subscription.
+    // An abandoned checkout or an ended subscription may be retried normally.
+    if (existingSubscription && ["active", "trialing", "past_due", "unpaid", "paused"].includes(existingSubscription.status?.toLowerCase() ?? "")) {
+      return Response.json({ error: "A subscription already exists. Open Payments to resolve its status." }, { status: 409 });
     }
 
     // "annual" pricing is either a one-time lump sum (pay_in_full, for a fixed-duration

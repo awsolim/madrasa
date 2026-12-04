@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { browserHref, workspacePath, workspaceRoute, type WorkspaceSection } from "@/lib/navigation-paths";
 import { attachPendingNavigationOrigin, navigationEntryState, navigationReplacementState, rememberNavigationOrigin } from "@/lib/navigation-origin";
 import { getCachedSessionSnapshot } from "@/lib/client-cache";
+import { supportPortalRuntime, isSupportPortalPath, supportPortalHref } from "@/lib/support-view/portal-runtime";
 
 const locationEvent = "tareeqah:workspace-location";
 function subscribeLocation(listener: () => void) {
@@ -30,6 +31,30 @@ const WorkspaceNavigationContext = createContext<Navigation | null>(null);
 export function WorkspaceNavigationProvider({ slug, section, children }: {
   slug: string; section: WorkspaceSection; children: React.ReactNode;
 }) {
+  return supportPortalRuntime() ? <SupportNavigationProvider slug={slug}>{children}</SupportNavigationProvider> : <NormalWorkspaceNavigationProvider slug={slug} section={section}>{children}</NormalWorkspaceNavigationProvider>;
+}
+
+function SupportNavigationProvider({ slug, children }: { slug: string; children: React.ReactNode }) {
+  const search = useSearchParams();
+  const base = usePathname();
+  const pathname = search.get("path") || `/m/${slug}/portal/classes`;
+  const value = useMemo<Navigation>(() => ({ pathname,
+    href: target => supportPortalHref(base,target),
+    isLocal: target => target.startsWith("/") && !target.startsWith("//") && isSupportPortalPath(target.split(/[?#]/)[0],slug),
+    navigate: (target, replace = false, scroll = true) => {
+      const url = new URL(target,window.location.href);
+      if (url.origin !== window.location.origin || !isSupportPortalPath(url.pathname,slug)) return true;
+      const destination = supportPortalHref(base,`${url.pathname}${url.search}`);
+      if (replace) window.history.replaceState(navigationReplacementState(),"",destination);
+      else window.history.pushState(navigationEntryState(target,pathname,getCachedSessionSnapshot()?.user.id ?? "guest"),"",destination);
+      if (scroll) window.scrollTo(0,0);
+      return true;
+    },
+  }),[base,pathname,slug]);
+  return <WorkspaceNavigationContext.Provider value={value}>{children}</WorkspaceNavigationContext.Provider>;
+}
+
+function NormalWorkspaceNavigationProvider({ slug, section, children }: { slug: string; section: WorkspaceSection; children: React.ReactNode }) {
   const nextPathname = usePathname();
   const searchParams = useSearchParams();
   const serverLocation = `${nextPathname}${searchParams.size ? `?${searchParams}` : ""}`;

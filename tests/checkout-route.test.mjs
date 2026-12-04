@@ -14,11 +14,11 @@ const code = ts.transpileModule(await readFile(new URL('../src/app/api/stripe/ch
 function checkout(options={}) {
   const calls={prices:[],sessions:[],expired:[],saved:[],terms:[],logs:[]};
   const application={id:'request',program_id:'program',mosque_id:'mosque',student_profile_id:'child',parent_profile_id:'parent',status:'approved',admission_completed_at:null,...options.application};
-  const program={id:'program',stripe_product_id:'prod_synthetic',publication_status:'published',lifecycle_status:'active',schedule_timezone:'UTC',...options.program};
+  const program={id:'program',mosque_id:'mosque',stripe_product_id:'prod_synthetic',publication_status:'published',lifecycle_status:'active',schedule_timezone:'UTC',...options.program};
   const terms={id:'terms',status:'payment_required',payment_type:'monthly',amount_cents:10000,currency:'cad',monthly_billing_anchor:'signup_date',...options.terms};
   const db={auth:{getUser:async()=>({data:{user:options.user===null?null:{id:options.user??'parent',email:'parent@example.test'}},error:null})},from:table=>{
     const query={select(){return this;},eq(){return this;},
-      async maybeSingle(){return {data:table==='enrollment_requests'?application:table==='programs'?program:table==='mosques'?{slug:'demo',stripe_account_id:null}:table==='profiles'?{email:'parent@example.test',full_name:'Parent Name',account_type:'parent',phone_number:'+17805551234',gender:'male',date_of_birth:'1980-01-01',...options.profile}:options.existing??null,error:table==='profiles'?options.profileError??null:null};},
+      async maybeSingle(){return {data:table==='enrollment_requests'?application:table==='parent_child_links'?(options.unlinked?null:{id:'family-link'}):table==='programs'?program:table==='mosques'?{slug:'demo',stripe_account_id:null}:table==='profiles'?{email:'parent@example.test',full_name:'Parent Name',account_type:'parent',phone_number:'+17805551234',gender:'male',date_of_birth:'1980-01-01',...options.profile}:options.existing??null,error:table==='profiles'?options.profileError??null:table==='parent_child_links'?options.familyError??null:table==='program_subscriptions'?options.subscriptionError??null:null};},
       async single(){return {data:options.closedDuringCheckout?{...program,lifecycle_status:'paused',access_ends_at:'2026-11-27T00:00:00Z'}:program,error:null};},
       async upsert(value){calls.saved.push(value);return {error:options.saveError??null};},
     };return query;}};
@@ -67,12 +67,24 @@ for(const [label,options,status] of [
   ['already completed',{application:{admission_completed_at:'2026-11-27T00:00:00Z'}},409],
   ['paused class',{program:{lifecycle_status:'paused'}},409],
   ['existing active subscription',{existing:{status:'active'}},409],
+  ['unlinked child',{unlinked:true},403],
+  ['different masjid',{program:{mosque_id:'another-mosque'}},409],
+  ['past-due subscription',{existing:{status:'past_due'}},409],
+  ['unpaid subscription',{existing:{status:'unpaid'}},409],
   ['waived registration',{terms:{payment_type:'waived'}},409],
   ['invalid approved amount',{terms:{amount_cents:0}},409],
   ['incomplete Google profile',{profile:{account_type:null,phone_number:null}},409],
   ['missing parent phone',{profile:{phone_number:null}},409],
 ])test(`checkout blocks ${label} before contacting Stripe`,async()=>{
   const {calls,run}=checkout(options);assert.equal((await run()).status,status);assert.equal(calls.prices.length,0);assert.equal(calls.sessions.length,0);
+});
+for(const errorField of ['familyError','subscriptionError'])test(`checkout fails closed when ${errorField} cannot be checked`,async()=>{
+  const h=checkout({[errorField]:{message:'Connection timed out'}});
+  assert.equal((await h.run()).status,500);assert.equal(h.calls.sessions.length,0);assert.equal(h.calls.prices.length,0);
+});
+test('an adult self-registration does not require a parent-child link',async()=>{
+  const h=checkout({application:{student_profile_id:'parent',parent_profile_id:null},unlinked:true});
+  assert.equal((await h.run()).status,200);
 });
 test('abandoned checkout does not prevent a fresh checkout attempt',async()=>{
   const {run}=checkout({existing:{status:'checkout_started'}});assert.equal((await run()).status,200);

@@ -5,6 +5,7 @@ import type { Database } from "@/lib/supabase/types";
 import { getSupabasePublicEnv } from "@/lib/supabase/env";
 import { fetchWithTimeout } from "@/lib/supabase/fetch-with-timeout";
 import { readDeviceAccounts, rememberDeviceSession, removeDeviceAccount } from "@/lib/account-switching/device-store";
+import { supportPortalRuntime } from "@/lib/support-view/portal-runtime";
 
 type BrowserClient = ReturnType<typeof createClient<Database>>;
 type ClientEntry = { url: string; anonKey: string; client: BrowserClient };
@@ -12,6 +13,8 @@ const browserGlobal = globalThis as typeof globalThis & { __madrasaSupabaseClien
 let serverClient: ClientEntry | undefined;
 
 export function createSupabaseBrowserClient() {
+  const support = supportPortalRuntime();
+  if (support) return support.client as unknown as BrowserClient;
   const { url, anonKey } = getSupabasePublicEnv();
   // Fast Refresh re-evaluates this module. Keep one browser auth client (and
   // refresh-token owner) through those reloads without changing its storage key.
