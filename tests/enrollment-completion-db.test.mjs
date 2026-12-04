@@ -42,7 +42,7 @@ before(async () => {
     create function can_decide_program_applications(uuid) returns boolean language sql stable as $$select false$$;
     create function can_manage_program(uuid) returns boolean language sql stable as $$select false$$;
     create function is_parent_of_child(uuid,uuid,uuid) returns boolean language sql stable as $$select false$$;`);
-  await db.exec(await read('20261204060307_protect_family_application_decisions.sql'));
+  await db.exec(await read('20261204050701_protect_family_application_decisions.sql'));
 });
 after(() => db.close());
 async function isolated(fn) { await db.exec('begin'); try { await fn(); } finally { await db.exec('rollback'); } }

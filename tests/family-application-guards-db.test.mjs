@@ -29,7 +29,7 @@ before(async()=>{
     grant usage on schema public,auth to anon,authenticated,service_role;
     grant all on all tables in schema public to authenticated,service_role;
     grant execute on all functions in schema public,auth to anon,authenticated,service_role;`);
-  await db.exec(await readFile(new URL('../supabase/migrations/20261204060307_protect_family_application_decisions.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261204050701_protect_family_application_decisions.sql',import.meta.url),'utf8'));
 });
 after(()=>db.close());
 async function asUser(user,query,args=[]){
