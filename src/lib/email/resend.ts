@@ -63,7 +63,7 @@ export function renderEmailShell(input: {
   action?: { label: string; href: string };
 }) {
   const actionHtml = input.action
-    ? `<p style="margin:28px 0 0;"><a href="${escapeHtml(input.action.href)}" style="display:inline-block;background:#17624f;color:#ffffff;text-decoration:none;border-radius:999px;padding:13px 20px;font-weight:700;">${escapeHtml(input.action.label)}</a></p>`
+    ? `<p style="margin:28px 0 0;"><a href="${escapeHtml(input.action.href)}" style="display:inline-block;background:#17624f;color:#ffffff;text-decoration:none;border-radius:8px;padding:13px 20px;font-weight:700;">${escapeHtml(input.action.label)}</a></p><p style="margin:14px 0 0;font-size:12px;line-height:1.6;color:#52616a;">If the button does not work, open this link:<br><a href="${escapeHtml(input.action.href)}" style="color:#17624f;text-decoration:underline;word-break:break-all;">${escapeHtml(input.action.href)}</a></p>`
     : "";
   return `<!doctype html><html><body style="margin:0;background:#f4f1e8;padding:28px 16px;font-family:Arial,Helvetica,sans-serif;color:#26323a;"><div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3ded3;border-radius:20px;padding:30px;"><p style="margin:0 0 10px;color:#17624f;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;">${escapeHtml(input.eyebrow || "Madrasa")}</p><h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#26323a;">${escapeHtml(input.title)}</h1><div style="font-size:15px;line-height:1.7;color:#52616a;">${input.body}</div>${actionHtml}<p style="margin:30px 0 0;border-top:1px solid #ece8df;padding-top:18px;color:#7b858c;font-size:12px;line-height:1.6;">This is an account notification from Madrasa.</p></div></body></html>`;
 }

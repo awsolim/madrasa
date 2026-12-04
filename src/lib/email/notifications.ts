@@ -36,15 +36,17 @@ export async function sendProfileNotificationEmails(
       .map((profile) => [profile.email!.trim().toLowerCase(), profile]),
   ).values());
   const results = await Promise.allSettled(recipients.map((profile) => {
+    const action = profile.account_type?.toLowerCase() === "admin" ? email.adminAction ?? email.action : email.action;
     return sendEmail({
     to: profile.email as string,
     subject: email.subject,
     html: renderEmailShell({
       eyebrow: email.eyebrow,
       title: email.title,
-      body: `<p style="margin:0;">${escapeHtml(email.message)}</p><p style="margin:18px 0 0;color:#26323a;font-weight:600;">Open the app to view or respond to this update.</p>${notificationPreferenceInstructionsHtml}`,
+      body: `<p style="margin:0;white-space:pre-line;">${escapeHtml(email.message)}</p>${!action ? '<p style="margin:18px 0 0;color:#26323a;font-weight:600;">Open the app to view or respond to this update.</p>' : ""}${notificationPreferenceInstructionsHtml}`,
+      action,
     }),
-    text: `${email.title}\n\n${email.message}\n\nOpen the app to view or respond to this update.\n\n${notificationPreferenceInstructionsText}`,
+    text: `${email.title}\n\n${email.message}\n\n${action ? `${action.label}: ${action.href}` : "Open the app to view or respond to this update."}\n\n${notificationPreferenceInstructionsText}`,
     replyTo: email.replyTo,
     idempotencyKey: `${email.eventKey}:${profile.id}`,
   }); }));

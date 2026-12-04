@@ -129,7 +129,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
 
     const { data: mosque } = await supabase.from("mosques").select("slug").eq("id", program.mosque_id).maybeSingle();
     if (mosque) {
-      const portalPath = "/portal/classes?tab=applications";
+      const portalPath = `/registration/${requestId}`;
       const approvalMessage = `${label}'s application to ${program.title} was approved. Open Madrasa to complete the remaining registration steps${program.is_paid && !paymentBypassed ? ", including payment" : ""}.`;
       await sendPushNotification(supabase, {
         recipientProfileIds: [enrollmentRequest.parent_profile_id, enrollmentRequest.student_profile_id],
