@@ -13,7 +13,7 @@ vm.runInNewContext(ts.transpileModule(await fs.readFile(new URL('../src/lib/fina
 const code = ts.transpileModule(await fs.readFile(new URL('../src/components/data/billing-roster.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-function render({ filter = 'all', checks = {}, error = null, data = true, applicants = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
+function render({ filter = 'all', checks = {}, error = null, data = true, applicants = [], additionalRows = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
   let state = 0;
   const exports = {};
   class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [checkedAt])); } static now() { return Date.parse(checkedAt); } }
@@ -31,7 +31,7 @@ function render({ filter = 'all', checks = {}, error = null, data = true, applic
     throw new Error(name);
   } });
   const row = (id, stripe = true) => ({ enrollment: { id, student_profile_id: id, status: 'active', created_at: '2026-09-01T18:00:00Z' }, student: { full_name: id === 'owing' ? 'A Student With A Long Name' : id }, parent: { full_name: 'Parent Name' }, subscription: stripe ? { stripe_subscription_id: `sub_${id}`, payment_type: 'monthly', amount_cents: 10000, currency: 'cad' } : null, paymentTerms: stripe ? { payment_type: 'monthly', amount_cents: 10000, currency: 'cad' } : { payment_type: 'waived', created_at: '2026-09-01T18:00:00Z' } });
-  return renderToStaticMarkup(React.createElement(exports.BillingRoster, { program: { id: 'class', is_paid: true, start_date: '2026-09-01', monthly_billing_anchor: 'first_of_month', schedule_timezone: 'America/Resolute' }, rows: [row('owing'), row('paid'), row('unknown'), row('waived', false)], applicants, onOpenApplication() {}, onOpenStudent() {}, onRefreshRows: async () => {} }));
+  return renderToStaticMarkup(React.createElement(exports.BillingRoster, { program: { id: 'class', is_paid: true, start_date: '2026-09-01', monthly_billing_anchor: 'first_of_month', schedule_timezone: 'America/Resolute' }, rows: [row('owing'), row('paid'), row('unknown'), row('waived', false), ...additionalRows], applicants, onOpenApplication() {}, onOpenStudent() {}, onRefreshRows: async () => {} }));
 }
 const checks = {
   owing: { group: 'attention', label: 'Payment outstanding', explanation: '', bills: [{ id: 'in_due', amountCents: 3500, currency: 'cad', dueAt: '2026-11-01T15:00:00Z', periodStart: '2026-11-01T15:00:00Z', periodEnd: '2026-12-01T15:00:00Z' }] },
@@ -108,4 +108,29 @@ test('an empty selected count filter gives a clear empty state in a historical m
  assert.match(html,/>0<\/strong> Not enrolled/);
  assert.match(html,/No students in this list/);
  assert.doesNotMatch(html,/Accepted Applicant/);
+});
+
+const withdrawn = {
+  enrollment: {id:'former-enrollment',student_profile_id:'former',status:'withdrawn',created_at:'2026-09-01T18:00:00Z'},
+  student: {full_name:'Former Student'}, subscription:{stripe_subscription_id:'sub_former',status:'canceled'},paymentTerms:null,
+};
+test('a withdrawn registration with no outstanding balance is excluded from current rows and counts',()=>{
+  const html=render({checks:{...checks,former:{group:'current',label:'Billing ended',bills:[],applicable:false}},additionalRows:[withdrawn],applicants:[{request:{id:'child-approved'},student:{full_name:'Accepted Daughter'}}]});
+  assert.doesNotMatch(html,/Former Student/);
+  assert.match(html,/>5<\/strong> All/);
+  assert.match(html,/Accepted Daughter/);
+  assert.match(html,/Enrollment incomplete/);
+});
+test('withdrawal does not hide a confirmed outstanding payment or an unverified Stripe balance',()=>{
+  for(const check of [checks.owing,undefined]){
+    const html=render({checks:{...checks,...(check?{former:check}:{})},additionalRows:[withdrawn]});
+    assert.match(html,/Former Student/);
+    assert.match(html,/>5<\/strong> All/);
+  }
+});
+test('closed non-Stripe registrations leave the current roster but historical month records remain available',()=>{
+  const local={...withdrawn,subscription:null};
+  assert.doesNotMatch(render({checks,additionalRows:[local]}),/Former Student/);
+  const historical=render({selectedMonth:'2026-10',checks:{former:checks.paid},additionalRows:[withdrawn]});
+  assert.match(historical,/Former Student/);
 });

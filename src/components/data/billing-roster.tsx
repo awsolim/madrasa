@@ -50,7 +50,15 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
   const firstMonth = program.start_date?.slice(0, 7) || (program.created_at ? billingMonth(program.created_at, timezone) : currentMonth);
   const months = billingMonthOptions(validBillingMonth(firstMonth) && firstMonth <= currentMonth ? firstMonth : currentMonth, currentMonth);
   const monthLabel = (value: string) => new Date(`${value}-15T12:00:00Z`).toLocaleDateString("en-CA", { timeZone: timezone, month: "short", year: "numeric" });
-  const entries = useMemo(() => rows.map(row => {
+  const entries = useMemo(() => rows.filter(row => {
+    if (selectedMonth !== currentMonth || row.enrollment.status === "active") return true;
+    const linked = row.subscription?.stripe_subscription_id || row.paymentTermsHistory?.some(terms => terms.stripe_subscription_id);
+    if (!linked) return false;
+    const live = checkFailure ? undefined : snapshot?.checks[row.enrollment.student_profile_id];
+    // Closed registrations belong in history unless money is still owed.
+    // Keep an uncertain linked account visible until its balance is verified.
+    return !live || live.bills.length > 0;
+  }).map(row => {
     const recorded = checkRecordedBillingMonth(row, program.is_paid, selectedMonth, timezone);
     const live = checkFailure ? undefined : snapshot?.checks[row.enrollment.student_profile_id];
     const linked = row.subscription?.stripe_subscription_id || row.paymentTermsHistory?.some(terms => terms.stripe_subscription_id);
@@ -61,7 +69,7 @@ export function BillingRoster({ program, rows, applicants = [], onOpenApplicatio
       check = recorded.group === "current" || row.enrollment.status === "active" ? recorded : live;
     }
     return { row, check };
-  }).filter(entry => entry.check.applicable !== false), [checkFailure, snapshot, selectedMonth, program.is_paid, rows, timezone]);
+  }).filter(entry => entry.check.applicable !== false), [checkFailure, snapshot, selectedMonth, currentMonth, program.is_paid, rows, timezone]);
   const awaiting = selectedMonth === currentMonth ? applicants : [];
   const matchingEntries=entries.filter(({row})=>`${row.student?.full_name ?? ""} ${row.parent?.full_name ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b)=>(a.row.student?.full_name || "Student").localeCompare(b.row.student?.full_name || "Student"));
