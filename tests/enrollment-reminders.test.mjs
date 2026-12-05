@@ -38,7 +38,9 @@ function fixture({active=false,completed=false,checkoutComplete=false,waived=fal
 test('enrollment reminder is addressed to the parent and explains the full registration flow',async()=>{
   const h=fixture();const [entry]=await h.preview();const p=entry.preview;
   assert.equal(p.kind,'enrollment');assert.equal(p.recipientId,'parent');assert.equal(p.email,'parent@example.test');assert.equal(entry.url,'https://assiddiq.madrasa.ca/registration/request');
-  assert.match(p.message,/approval alone do not start the subscription/);assert.match(p.message,/Classes → Applications/);assert.match(p.message,/Start Subscription/);
+  assert.match(p.message,/Approval alone does not complete registration/);assert.match(p.message,/Approved, but not enrolled yet/);assert.match(p.message,/Start Subscription/);
+  assert.ok(p.message.startsWith('Child Name · Al Tarteel\n'));
+  assert.equal(p.subject,'Complete enrollment · Al Tarteel');
   assert.equal(await h.send(p),'sent');assert.equal(h.sent.length,1);assert.equal(h.sent[0].to,'parent@example.test');assert.doesNotMatch(h.sent[0].text,/invoice\.stripe\.com/);
   assert.equal(JSON.parse(h.sent[0].html).action.label,'Complete enrollment');
   assert.equal(JSON.parse(h.sent[0].html).action.href,entry.url);

@@ -77,11 +77,11 @@ export async function POST(request: Request) {
       const managerIds = await getProgramEnrollmentRecipientProfileIds(supabase, { id: enrollmentRequest.program_id, ...program });
       if (mosque) {
         const studentLabel = student?.full_name || student?.email || "A student";
-        const paymentLine = enrollmentRequest.payment_bypass_external ? "Payment is handled outside Madrasa." : enrollmentRequest.payment_type === "free" ? "No payment required." : "Payment waived.";
-        const message = `${studentLabel} is now enrolled in ${program.title}. ${paymentLine}`;
+        const paymentLine = enrollmentRequest.payment_bypass_external ? "Payment handled externally." : enrollmentRequest.payment_type === "free" ? "No payment required." : "Payment waived.";
+        const message = `${studentLabel} · ${program.title}\n${paymentLine}`;
       await sendPushNotification(supabase, {
           recipientProfileIds: managerIds,
-          title: "Enrollment confirmed",
+          title: `Enrollment confirmed · ${program.title}`,
           body: message,
           url: `/m/${mosque.slug}/teacher/inbox`,
           category: "applications",
@@ -91,10 +91,11 @@ export async function POST(request: Request) {
           category: "applications",
           adminAction: { label: "Open Students", href: getTenantAppUrl(mosque.slug, `/admin/programs/${enrollmentRequest.program_id}/students`) },
           eventKey: `registration-completed:${enrollmentRequest.id}`,
-          subject: `Enrollment confirmed — ${studentLabel}: ${program.title}`,
+          subject: `Enrollment confirmed · ${program.title}`,
           title: "Enrollment confirmed",
           message,
-          action: { label: "Open Teacher Inbox", href: getTenantAppUrl(mosque.slug, "/teacher/inbox") },
+          preview: `${studentLabel}. ${paymentLine}`,
+          action: { label: "View students", href: getTenantAppUrl(mosque.slug, `/teacher/classes/${enrollmentRequest.program_id}/students`) },
           replyTo: student?.email ?? null,
         }).catch(() => null);
       }

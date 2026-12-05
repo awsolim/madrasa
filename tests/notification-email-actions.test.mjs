@@ -70,7 +70,24 @@ test('the actual paid approval route sends its registration button through the r
   assert.equal(response.status,200);
   assert.equal(h.sent.length,1);
   assert.equal(h.sent[0].to,'parent@example.test');
+  assert.equal(h.sent[0].subject,'Application approved · Al Tarteel');
+  assert.match(h.sent[0].html,/mso-hide:all;">Daughter\. Complete registration to join\./);
   assert.ok(h.sent[0].text.includes(action.href));
   assert.match(h.sent[0].html,/>Complete Registration<\/a>/);
   assert.doesNotMatch(h.sent[0].text,/portal\/classes\?tab=applications/);
+});
+test('inbox previews lead with the person and payment detail, not repeated branding or the event title',async()=>{
+  const h=fixture();
+  await h.notifications.sendProfileNotificationEmails(h.db,['parent'],{
+    ...email,title:'Enrollment confirmed',subject:'Enrollment confirmed · Al Tarteel',
+    message:'Malik Anas Elseify · Al Tarteel\n$50.00 paid at enrollment.',
+    preview:'Malik Anas Elseify. $50.00 paid at enrollment.',
+  });
+  const html=h.sent[0].html;
+  assert.match(html,/mso-hide:all;">Malik Anas Elseify\. \$50\.00 paid at enrollment\./);
+  assert.equal((html.match(/Enrollment confirmed/g)||[]).length,1);
+  assert.equal((html.match(/Madrasa/g)||[]).length,1);
+  assert.doesNotMatch(html,/text-transform:uppercase|is now enrolled in your class/);
+  assert.match(html,/Complete Registration<\/a>/);
+  assert.ok(html.indexOf('Complete Registration</a>')<html.indexOf('Email preferences:'),'the action comes before notification settings');
 });

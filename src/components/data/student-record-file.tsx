@@ -948,7 +948,7 @@ function financePaymentStatus(row: FinanceEnrollmentRow, program: Program | null
     return row.request?.payment_bypass_external ? "Paid Externally" : "Waived";
   }
   if (row.subscription?.payment_paused || row.subscription?.status === "paused") return "Paused";
-  if (row.subscription?.status === "trialing") return "Trial — not charged";
+  if (row.subscription?.status === "trialing") return "Subscription active";
   if (row.subscription?.status === "incomplete") return "Awaiting payment";
   if (row.subscription?.status === "checkout_started") return "Checkout sent";
   if (row.subscription?.payment_waived) {
@@ -972,7 +972,7 @@ function financePaymentStatus(row: FinanceEnrollmentRow, program: Program | null
         return "Checkout sent";
       case "active":
         if (row.paymentTerms.payment_type === "waived") return "Waived";
-        if (row.subscription?.status === "trialing") return "Trial";
+        if (row.subscription?.status === "trialing") return "Registration completed";
         if (row.subscription?.status === "active") return "Current";
         return ["monthly", "annual", "pay_in_full"].includes(row.paymentTerms.payment_type) ? "Registration completed" : "No payment required";
       case "paid":
@@ -1036,7 +1036,8 @@ function financeSubscriptionStatus(row: FinanceEnrollmentRow) {
   if (row.subscription?.stripe_subscription_id) {
     const stripeStatus = row.subscription.status?.toLowerCase();
     if (stripeStatus === "incomplete" || stripeStatus === "checkout_started") return "Setup pending";
-    if (stripeStatus === "trialing") return "Trial";
+    // Stripe's trialing state also schedules our next first-of-month renewal
+    // after an already-paid opening month. Payment evidence is shown separately.
     if (stripeStatus === "paused") return "Paused";
     if (stripeStatus === "past_due" || stripeStatus === "unpaid") {
       return "Past due";
@@ -1057,7 +1058,7 @@ function financeSubscriptionStatus(row: FinanceEnrollmentRow) {
   if (!row.subscription?.stripe_subscription_id) {
     const localStatus = row.subscription?.status?.toLowerCase();
     if (localStatus === "active") return "Active";
-    if (localStatus === "trialing") return "Trial";
+    if (localStatus === "trialing") return "Active";
     if (localStatus === "past_due") return "Past due";
     if (localStatus === "unpaid") return "Unpaid";
     if (localStatus === "paid") return "Completed";

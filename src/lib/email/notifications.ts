@@ -10,6 +10,7 @@ type NotificationEmail = {
   subject: string;
   title: string;
   message: string;
+  preview?: string;
   action?: { label: string; href: string };
   replyTo?: string | null;
   eyebrow?: string;
@@ -43,7 +44,9 @@ export async function sendProfileNotificationEmails(
     html: renderEmailShell({
       eyebrow: email.eyebrow,
       title: email.title,
-      body: `<p style="margin:0;white-space:pre-line;">${escapeHtml(email.message)}</p>${!action ? '<p style="margin:18px 0 0;color:#26323a;font-weight:600;">Open the app to view or respond to this update.</p>' : ""}${notificationPreferenceInstructionsHtml}`,
+      preview: (email.preview ?? email.message).replace(/\s+/g, " ").slice(0, 240),
+      body: `<p style="margin:0;white-space:pre-line;">${escapeHtml(email.message)}</p>${!action ? '<p style="margin:18px 0 0;color:#26323a;font-weight:600;">Open the app to view or respond to this update.</p>' : ""}`,
+      footer: notificationPreferenceInstructionsHtml,
       action,
     }),
     text: `${email.title}\n\n${email.message}\n\n${action ? `${action.label}: ${action.href}` : "Open the app to view or respond to this update."}\n\n${notificationPreferenceInstructionsText}`,

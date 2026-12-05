@@ -77,6 +77,8 @@ export async function POST(request: Request) {
       return Response.json({ error: "This class is archived or has a class operation in progress. The withdrawal cannot be reviewed yet." }, { status: 409 });
     }
     const { data: mosque } = program ? await supabase.from("mosques").select("slug").eq("id", program.mosque_id).maybeSingle() : { data: null };
+    const { data: student } = await supabase.from("profiles").select("full_name, email").eq("id", withdrawalRequest.student_profile_id).maybeSingle();
+    const studentLabel = student?.full_name || student?.email || "Student";
 
     if (body.status === "rejected") {
       const { error: updateError } = await supabase
@@ -94,10 +96,10 @@ export async function POST(request: Request) {
       }
 
       if (program && mosque) {
-        const message = `Your withdrawal request for ${program.title} was rejected. Enrollment remains active.`;
+        const message = `${studentLabel} · ${program.title}\nEnrollment remains active.`;
         await sendPushNotification(supabase, {
           recipientProfileIds: [withdrawalRequest.parent_profile_id, withdrawalRequest.student_profile_id],
-          title: "Withdrawal request rejected",
+          title: `Withdrawal declined · ${program.title}`,
           body: message,
           url: `/m/${mosque.slug}/portal/classes`,
           category: "withdrawals",
@@ -105,8 +107,9 @@ export async function POST(request: Request) {
         await sendProfileNotificationEmails(supabase, [withdrawalRequest.parent_profile_id, withdrawalRequest.student_profile_id], {
           eventKey: `withdrawal-reviewed:${withdrawalRequest.id}:rejected`,
           category: "withdrawals",
-          subject: `Withdrawal request update: ${program.title}`,
-          title: "Withdrawal Request Rejected",
+          subject: `Withdrawal declined · ${program.title}`,
+          title: "Withdrawal declined",
+          preview: `${studentLabel}. Enrollment remains active.`,
           message,
           action: { label: "Open Classes", href: getTenantAppUrl(mosque.slug, "/portal/classes") },
         }).catch(() => null);
@@ -202,10 +205,10 @@ export async function POST(request: Request) {
     }
 
     if (program && mosque) {
-      const message = `Your withdrawal request for ${program.title} was approved. Enrollment has ended.${refundAmountCents > 0 ? ` A ${(refundAmountCents / 100).toFixed(2)} refund was issued to the original payment method.` : ""}`;
+      const message = `${studentLabel} · ${program.title}\nEnrollment ended.${refundAmountCents > 0 ? ` $${(refundAmountCents / 100).toFixed(2)} refund issued to the original payment method.` : ""}`;
       await sendPushNotification(supabase, {
         recipientProfileIds: [withdrawalRequest.parent_profile_id, withdrawalRequest.student_profile_id],
-        title: "Withdrawal request approved",
+        title: `Withdrawal approved · ${program.title}`,
         body: message,
         url: `/m/${mosque.slug}/portal/classes`,
         category: "withdrawals",
@@ -213,8 +216,9 @@ export async function POST(request: Request) {
       await sendProfileNotificationEmails(supabase, [withdrawalRequest.parent_profile_id, withdrawalRequest.student_profile_id], {
         eventKey: `withdrawal-reviewed:${withdrawalRequest.id}:approved`,
         category: "withdrawals",
-        subject: `Withdrawal request approved: ${program.title}`,
-        title: "Withdrawal Request Approved",
+        subject: `Withdrawal approved · ${program.title}`,
+        title: "Withdrawal approved",
+        preview: `${studentLabel}. Enrollment ended.${refundAmountCents > 0 ? ` $${(refundAmountCents / 100).toFixed(2)} refund issued.` : ""}`,
         message,
         action: { label: "Open Classes", href: getTenantAppUrl(mosque.slug, "/portal/classes") },
       }).catch(() => null);

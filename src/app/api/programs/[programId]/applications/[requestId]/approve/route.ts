@@ -130,10 +130,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const { data: mosque } = await supabase.from("mosques").select("slug").eq("id", program.mosque_id).maybeSingle();
     if (mosque) {
       const portalPath = `/registration/${requestId}`;
-      const approvalMessage = `${label}'s application to ${program.title} was approved. Open Madrasa to complete the remaining registration steps${program.is_paid && !paymentBypassed ? ", including payment" : ""}.`;
+      const approvalMessage = `${label} · ${program.title}\nComplete registration to join${program.is_paid && !paymentBypassed ? ", including subscription or payment setup" : ""}. Sign in with the account used to apply.`;
       await sendPushNotification(supabase, {
         recipientProfileIds: [enrollmentRequest.parent_profile_id, enrollmentRequest.student_profile_id],
-        title: "Application approved",
+        title: `Application approved · ${program.title}`,
         body: approvalMessage,
         url: portalPath,
         category: "applications",
@@ -141,9 +141,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       await sendProfileNotificationEmails(supabase, [enrollmentRequest.parent_profile_id, enrollmentRequest.student_profile_id], {
         eventKey: `application-approved:${requestId}`,
         category: "applications",
-        subject: `Application approved: ${program.title}`,
-        title: "Application Approved",
+        subject: `Application approved · ${program.title}`,
+        title: "Application approved",
         message: approvalMessage,
+        preview: `${label}. Complete registration to join.`,
         action: { label: "Complete Registration", href: getTenantAppUrl(mosque.slug, portalPath) },
       }).catch(async (emailError) => {
         await logServerError(supabase, {

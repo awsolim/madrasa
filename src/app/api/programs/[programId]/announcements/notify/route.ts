@@ -105,7 +105,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const inboxUrl = getTenantAppUrl(mosque.slug, "/portal/announcements");
       await sendPushNotification(supabase, {
       recipientProfileIds,
-      title: `New announcement: ${program.title}`,
+      title: `New announcement · ${program.title}`,
       body: notificationBody(announcement.message, announcement.attachments),
       url: `/m/${mosque.slug}/portal/announcements`,
       category: "messages",
@@ -113,9 +113,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     await sendProfileNotificationEmails(supabase, recipientProfileIds, {
       eventKey: `announcement:${announcement.id}`,
       category: "messages",
-      subject: `New announcement: ${program.title}`,
-      title: `New Announcement from ${program.title}`,
-      message: notificationBody(announcement.message, announcement.attachments),
+      subject: `New announcement · ${program.title}`,
+      title: "New announcement",
+      preview: notificationBody(announcement.message, announcement.attachments),
+      message: `${program.title}\n${notificationBody(announcement.message, announcement.attachments)}`,
       action: { label: "Read Announcement", href: inboxUrl },
     }).catch(() => null);
 

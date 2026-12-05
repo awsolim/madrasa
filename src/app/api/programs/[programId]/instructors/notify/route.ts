@@ -77,12 +77,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const managerIds = (await getProgramLeadershipProfileIds(supabase, { id: programId, ...program })).filter((id) => id !== user.id);
 
     if (mosque && managerIds.length) {
-      const message = body.eventType === "joined"
-        ? `${instructorLabel} joined ${program.title} as an instructor.`
-        : `${instructorLabel} resigned as an instructor of ${program.title}.`;
+      const message = `${instructorLabel} · ${program.title}`;
       await sendPushNotification(supabase, {
         recipientProfileIds: managerIds,
-        title: body.eventType === "joined" ? "Instructor joined" : "Instructor resigned",
+        title: `${body.eventType === "joined" ? "Instructor joined" : "Instructor resigned"} · ${program.title}`,
         body: message,
         url: `/m/${mosque.slug}/teacher/classes/${programId}/instructors`,
         category: "class_updates",
@@ -92,8 +90,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
         category: "class_updates",
         adminAction: { label: "View Instructors", href: getTenantAppUrl(mosque.slug, `/admin/programs/${programId}/instructors`) },
         eventKey: `instructor-${body.eventType}:${programId}:${user.id}`,
-        subject: `${body.eventType === "joined" ? "Instructor joined" : "Instructor resigned"}: ${program.title}`,
-        title: body.eventType === "joined" ? "Instructor Joined" : "Instructor Resigned",
+        subject: `${body.eventType === "joined" ? "Instructor joined" : "Instructor resigned"} · ${program.title}`,
+        title: body.eventType === "joined" ? "Instructor joined" : "Instructor resigned",
+        preview: instructorLabel,
         message,
         action: { label: "View Instructors", href: getTenantAppUrl(mosque.slug, `/teacher/classes/${programId}/instructors`) },
         replyTo: instructor?.email ?? null,

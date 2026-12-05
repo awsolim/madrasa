@@ -70,7 +70,10 @@ test('initial paid enrollment sends a confirmation with the actual prorated amou
   assert.equal((await fixture.run()).status,200);
   assert.equal(fixture.emails.length,1);
   assert.equal(fixture.emails[0].title,'Enrollment confirmed');
-  assert.match(fixture.emails[0].subject,/Student Name/);
+  assert.equal(fixture.emails[0].subject,'Enrollment confirmed · Quran class');
+  assert.match(fixture.emails[0].preview,/^Student Name\. \$12\.50 paid at enrollment/);
+  assert.match(fixture.emails[0].message,/^Student Name · Quran class\n/);
+  assert.doesNotMatch(fixture.emails[0].message,/is now enrolled|your class|Madrasa/);
   assert.match(fixture.emails[0].message,/\$12\.50 paid at enrollment/);
   assert.doesNotMatch(fixture.emails[0].message,/\$100/);
 });
@@ -80,7 +83,7 @@ test('deferred enrollment names the first payment without claiming money was rec
   assert.equal((await fixture.run()).status,200);
   assert.equal(fixture.completed.length,1);
   assert.equal(fixture.emails.length,1);
-  assert.equal(fixture.pushes[0].title,'Enrollment confirmed');
+  assert.equal(fixture.pushes[0].title,'Enrollment confirmed · Quran class');
   assert.match(fixture.emails[0].message,/No payment collected at enrollment/);
   assert.match(fixture.emails[0].message,/\$100\.00.*December 1, 2026/);
   assert.doesNotMatch(fixture.emails[0].message,/Payment received/);

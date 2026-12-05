@@ -61,7 +61,8 @@ export async function POST(request: Request) {
     const { data: student } = await supabase.from("profiles").select("full_name, email").eq("id", body.studentProfileId).maybeSingle();
     const managerIds = await getProgramEnrollmentRecipientProfileIds(supabase, { id: body.programId, ...program });
     if (mosque) {
-      const message = `${student?.full_name || student?.email || "A student"} requested to withdraw from ${program.title}.`;
+      const studentLabel = student?.full_name || student?.email || "A student";
+      const message = `${studentLabel} · ${program.title}\nReady for review.`;
       const { data: admins, error: adminError } = await supabase.from("mosque_memberships").select("profile_id")
         .eq("mosque_id", program.mosque_id).eq("role", "admin").eq("status", "active");
       if (adminError) throw adminError;
@@ -71,7 +72,7 @@ export async function POST(request: Request) {
       const teacherPath = `/teacher/classes/${body.programId}/students${query}`;
       await Promise.all([true, false].map(isAdmin => sendPushNotification(supabase, {
         recipientProfileIds: managerIds.filter(id => adminIds.has(id) === isAdmin),
-        title: "Withdrawal requested", body: message,
+        title: `Withdrawal requested · ${program.title}`, body: message,
         url: `/m/${mosque.slug}${isAdmin ? adminPath : teacherPath}`,
         category: "withdrawals",
       })));
@@ -80,8 +81,9 @@ export async function POST(request: Request) {
         adminAction: { label: "Review Request", href: getTenantAppUrl(mosque.slug, adminPath) },
         eventKey: `withdrawal-requested:${withdrawalRequest.id}`,
         category: "withdrawals",
-        subject: `Withdrawal requested: ${program.title}`,
-        title: "New Withdrawal Request",
+        subject: `Withdrawal requested · ${program.title}`,
+        title: "Withdrawal requested",
+        preview: `${studentLabel}. Ready for review.`,
         message,
         action: { label: "Review Request", href: getTenantAppUrl(mosque.slug, teacherPath) },
         replyTo: student?.email ?? null,

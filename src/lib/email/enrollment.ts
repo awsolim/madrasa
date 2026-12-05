@@ -2,7 +2,7 @@ import "server-only";
 
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import type { Database } from "@/lib/supabase/types";
-import { escapeHtml, getTenantAppUrl, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText, sendEmail } from "@/lib/email/resend";
+import { escapeHtml, getTenantAppUrl, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText, renderEmailShell, sendEmail } from "@/lib/email/resend";
 import { getProgramApplicationReviewerProfileIds } from "@/lib/push/program-recipients";
 import { sendPushNotification } from "@/lib/push/send-push";
 import { sendProfileNotificationEmails } from "@/lib/email/notifications";
@@ -42,22 +42,8 @@ function teacherInboxUrl(mosqueSlug: string) {
   return getTenantAppUrl(mosqueSlug, "/teacher/inbox");
 }
 
-function renderShell(title: string, body: string, action?: { label: string; href: string }) {
-  const actionHtml = action
-    ? `<p style="margin:28px 0 0;"><a href="${escapeHtml(action.href)}" style="display:inline-block;background:#2f6f58;color:#ffffff;text-decoration:none;border-radius:10px;padding:12px 18px;font-weight:700;">${escapeHtml(action.label)}</a></p>`
-    : "";
-
-  return `
-    <div style="margin:0;background:#f7f2e8;padding:28px 16px;font-family:Arial,Helvetica,sans-serif;color:#26323a;">
-      <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3ded3;border-radius:18px;padding:28px;">
-        <p style="margin:0 0 10px;color:#2f6f58;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;">Madrasa</p>
-        <h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;color:#26323a;">${escapeHtml(title)}</h1>
-        <div style="font-size:15px;line-height:1.7;color:#52616a;">${body}</div>
-        ${actionHtml}
-        ${notificationPreferenceInstructionsHtml}
-      </div>
-    </div>
-  `;
+function renderShell(title: string, body: string, action?: { label: string; href: string }, preview?: string) {
+  return renderEmailShell({ title, body, footer: notificationPreferenceInstructionsHtml, action, preview });
 }
 
 async function loadEnrollmentEmailContexts(requestIds: string[]) {
@@ -121,7 +107,7 @@ export async function sendEnrollmentSubmittedEmails(requestIds: string[], userId
     ownedContexts.map(async ({ request, program, mosque, student, parent }) => {
       const studentName = profileName(student, "A student");
       const parentName = parent ? profileName(parent, "A parent") : null;
-      const requesterText = parentName ? `${parentName} submitted this request for ${studentName}.` : `${studentName} submitted this request.`;
+      const requesterText = `${studentName} · ${program.title}${parentName ? `\nSubmitted by ${parentName}.` : ""}`;
 
       const managerIds = await getProgramApplicationReviewerProfileIds(supabase, program);
       await sendPushNotification(supabase, {
@@ -137,10 +123,11 @@ export async function sendEnrollmentSubmittedEmails(requestIds: string[], userId
         adminAction: { label: "Review Request", href: getTenantAppUrl(mosque.slug, `/admin/programs/${program.id}/applications`) },
         eventKey: `application-submitted:${request.id}:staff`,
         category: "applications",
-        subject: `New enrollment request for ${program.title}`,
-        title: "New Enrollment Request",
-        message: `${requesterText} Class: ${program.title}.`,
-        action: { label: "Review Request", href: teacherInboxUrl(mosque.slug) },
+        subject: `New application · ${program.title}`,
+        title: "New application",
+        message: requesterText,
+        preview: `${studentName}.${parentName ? ` Submitted by ${parentName}.` : " Ready for review."}`,
+        action: { label: "Review application", href: getTenantAppUrl(mosque.slug, `/teacher/classes/${program.id}/applications?requestId=${request.id}`) },
         replyTo: parent?.email ?? student?.email ?? null,
       });
 
@@ -150,9 +137,9 @@ export async function sendEnrollmentSubmittedEmails(requestIds: string[], userId
         : false;
       const confirmation = recipient?.email && recipientAllowsEmail ? await sendEmail({
         to: recipient.email,
-        subject: `Application received: ${program.title}`,
-        html: renderShell("Application Successfully Submitted", `<p style="margin:0 0 12px;">We received ${escapeHtml(parent ? `your application for ${studentName}` : "your application")}.</p><p style="margin:0;"><strong>Class:</strong> ${escapeHtml(program.title)}</p>`, { label: "View Application", href: portalInboxUrl(mosque.slug) }),
-        text: `Application successfully submitted\nClass: ${program.title}\nView it here: ${portalInboxUrl(mosque.slug)}\n\n${notificationPreferenceInstructionsText}`,
+        subject: `Application received · ${program.title}`,
+        html: renderShell("Application received", `<p style="margin:0 0 12px;"><strong>${escapeHtml(studentName)}</strong><br>${escapeHtml(program.title)}</p><p style="margin:0;">Awaiting the director’s review.</p>`, { label: "View application", href: getTenantAppUrl(mosque.slug, `/portal/classes?tab=applications&requestId=${request.id}`) }, `${studentName}. Awaiting the director’s review.`),
+        text: `${studentName} · ${program.title}\nAwaiting the director’s review.\n\nView application: ${getTenantAppUrl(mosque.slug, `/portal/classes?tab=applications&requestId=${request.id}`)}\n\n${notificationPreferenceInstructionsText}`,
         idempotencyKey: `application-submitted:${request.id}:applicant`,
       }) : { ok: true as const, skipped: true as const, reason: "Applicant profile has no email." };
 
@@ -192,31 +179,27 @@ export async function sendEnrollmentReviewedEmail(requestId: string, reviewerUse
   }
 
   const studentName = profileName(context.student, "the student");
-  const isParentRequest = Boolean(context.parent);
   const className = context.program.title;
   const status = context.request.status;
   const isApproved = status === "approved";
   const isRejected = status === "rejected";
   const isCancelled = status === "cancelled";
-  const title = isApproved ? "Enrollment Request Approved" : isRejected ? "Enrollment Request Returned" : isCancelled ? "Enrollment Cancelled" : "Enrollment Request Updated";
+  const title = isApproved ? "Application approved" : isRejected ? "Application not accepted" : isCancelled ? "Application cancelled" : status === "waitlisted" ? "Added to waitlist" : "Application updated";
   const needsConfirmation = isApproved && !context.request.admission_completed_at;
   const action = needsConfirmation
-    ? "Approval alone does not complete enrollment. Open Complete Registration below, review the details, and finish the confirmation or Stripe checkout. Sign in with the account used to apply if asked."
-      + (context.program.is_paid && !context.request.payment_bypassed ? " Even if no payment is due today, finish the setup to join the class." : "")
-    : "Open your inbox to view the update.";
+    ? "Complete registration to join, even if nothing is due today. Sign in with the account used to apply."
+    : isApproved ? "Registration is complete." : "View the application for details.";
   const actionHref = needsConfirmation ? registrationConfirmationUrl(context.mosque.slug, context.request.id) : portalInboxUrl(context.mosque.slug);
   const body = `
-    <p style="margin:0 0 12px;">${escapeHtml(isParentRequest ? `Your request for ${studentName}` : "Your request")} has been updated.</p>
-    <p style="margin:0 0 12px;"><strong>Class:</strong> ${escapeHtml(className)}</p>
-    <p style="margin:0 0 12px;"><strong>Status:</strong> ${escapeHtml(status)}</p>
+    <p style="margin:0 0 12px;"><strong>${escapeHtml(studentName)}</strong><br>${escapeHtml(className)}</p>
     <p style="margin:0;">${escapeHtml(action)}</p>
   `;
 
   const result = await sendEmail({
     to: recipient.email,
-    subject: `${title}: ${className}`,
-    html: renderShell(title, body, { label: needsConfirmation ? "Complete Registration" : "Open Inbox", href: actionHref }),
-    text: `${title}\nClass: ${className}\nStatus: ${status}\n${action}\n${actionHref}\n\n${notificationPreferenceInstructionsText}`,
+    subject: `${title} · ${className}`,
+    html: renderShell(title, body, { label: needsConfirmation ? "Complete Registration" : "View application", href: needsConfirmation ? actionHref : getTenantAppUrl(context.mosque.slug, `/portal/classes?tab=applications&requestId=${context.request.id}`) }, `${studentName}. ${action}`),
+    text: `${studentName} · ${className}\n${action}\n${needsConfirmation ? actionHref : getTenantAppUrl(context.mosque.slug, `/portal/classes?tab=applications&requestId=${context.request.id}`)}\n\n${notificationPreferenceInstructionsText}`,
     idempotencyKey: `application-reviewed:${context.request.id}:${status}`,
   });
 

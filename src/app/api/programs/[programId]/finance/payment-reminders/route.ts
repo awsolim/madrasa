@@ -83,7 +83,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
           return !payments.has_more && !payments.data.some(p => { const intent = p.payment.payment_intent; return intent && (typeof intent === "string" || ["processing", "requires_capture", "succeeded"].includes(intent.status)); });
         },
         send: attemptId => sendEmail({ to: p.email!, subject: p.subject,
-          html: renderEmailShell({ title: "Payment reminder", eyebrow: program.title, body: p.message.split("\n\n").map(paragraph => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`).join("") + notificationPreferenceInstructionsHtml, action: { label: "Resolve payment", href: entry.url } }),
+          html: renderEmailShell({ title: "Payment reminder", preview: `${p.studentName}. ${new Intl.NumberFormat("en-CA", { style: "currency", currency: p.currency.toUpperCase() }).format(p.amountCents / 100)} outstanding.`, body: p.message.split("\n\n").map(paragraph => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`).join(""), footer: notificationPreferenceInstructionsHtml, action: { label: "Resolve payment", href: entry.url } }),
           text: `${p.message}\n\nResolve payment: ${entry.url}\n\n${notificationPreferenceInstructionsText}`,
           idempotencyKey: `invoice-reminder:${attemptId}`, timeoutMs: 8000 }),
         record: async (attemptId, sent) => {

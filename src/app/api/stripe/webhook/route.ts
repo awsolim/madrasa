@@ -119,7 +119,7 @@ async function ensureFixedDurationSchedule(
 async function notifyProgramManagers(
   supabase: ReturnType<typeof createSupabaseServiceClient>,
   programId: string,
-  payload: { title: string; body: string; eventKey: string; category: "billing_alerts" | "payment_activity"; includeAdmins?: boolean; studentLabel?: string; payment?: EnrollmentPaymentNotice },
+  payload: { title: string; body: string; eventKey: string; category: "billing_alerts" | "payment_activity"; includeAdmins?: boolean; studentLabel?: string; studentProfileId?: string; payment?: EnrollmentPaymentNotice },
 ) {
   const { data: program } = await supabase
     .from("programs")
@@ -129,11 +129,13 @@ async function notifyProgramManagers(
   if (!program) {
     return;
   }
-  const message = payload.payment ? `${payload.body} ${enrollmentPaymentLine(payload.payment, program.schedule_timezone || "UTC")}` : payload.body;
+  const detail = payload.payment ? enrollmentPaymentLine(payload.payment, program.schedule_timezone || "UTC") : payload.body;
+  const message = `${payload.studentLabel ? `${payload.studentLabel} · ` : ""}${program.title}${detail ? `\n${detail}` : ""}`;
   const { data: mosque } = await supabase.from("mosques").select("slug").eq("id", program.mosque_id).maybeSingle();
   if (!mosque) {
     return;
   }
+  const studentQuery = payload.studentProfileId ? `?studentId=${encodeURIComponent(payload.studentProfileId)}` : "";
   const managerIds = await getProgramFinanceRecipientProfileIds(
     supabase,
     { id: programId, ...program },
@@ -141,20 +143,21 @@ async function notifyProgramManagers(
   );
       await sendPushNotification(supabase, {
     recipientProfileIds: managerIds,
-    title: payload.title,
-    body: message,
+    title: `${payload.title} · ${program.title}`,
+    body: `${payload.studentLabel ? `${payload.studentLabel}. ` : ""}${detail}`,
     url: `/m/${mosque.slug}/teacher/inbox`,
     category: payload.category,
   });
   await sendProfileNotificationEmails(supabase, managerIds, {
     includeAdmins: payload.includeAdmins,
     category: payload.category,
-    adminAction: { label: "Open Finances", href: getTenantAppUrl(mosque.slug, `/admin/programs/${programId}/finances`) },
+    adminAction: { label: "View payments", href: getTenantAppUrl(mosque.slug, `/admin/programs/${programId}/finances${studentQuery}`) },
     eventKey: payload.eventKey,
-    subject: payload.studentLabel ? `${payload.title} — ${payload.studentLabel}: ${program.title}` : `${payload.title}: ${program.title}`,
+    subject: `${payload.title} · ${program.title}`,
     title: payload.title,
     message,
-    action: { label: "Open Teacher Inbox", href: getTenantAppUrl(mosque.slug, "/teacher/inbox") },
+    preview: `${payload.studentLabel ? `${payload.studentLabel}. ` : ""}${detail}`,
+    action: { label: "View payments", href: getTenantAppUrl(mosque.slug, `/teacher/classes/${programId}/finances${studentQuery}`) },
   }).catch(() => null);
 }
 
@@ -296,8 +299,9 @@ async function upsertPaidEnrollmentFromSession(
     await notifyProgramManagers(supabase, programId, {
       eventKey: `stripe-checkout:${session.id}`,
       title: "Enrollment confirmed",
-      body: `${studentLabel} is now enrolled in your class.`,
+      body: "",
       studentLabel,
+      studentProfileId,
       payment: {
         amountPaidCents: session.amount_total,
         currency: session.currency ?? paymentTerms?.currency ?? "cad",
@@ -449,7 +453,9 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
     await notifyProgramManagers(supabase, subscriptionRow.program_id, {
       eventKey: `stripe-invoice-paid:${invoice.id}`,
       title: "Payment received",
-      body: `A recurring payment from ${studentLabel} was received.`,
+      body: `${new Intl.NumberFormat("en-CA", { style: "currency", currency: invoice.currency.toUpperCase() }).format(invoice.amount_paid / 100)} received.`,
+      studentLabel,
+      studentProfileId: subscriptionRow.student_profile_id,
       category: "payment_activity",
     });
   }
@@ -490,7 +496,9 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotif
   await notifyProgramManagers(supabase, subscriptionRow.program_id, {
     eventKey: `stripe-invoice-failed:${invoice.id}`,
     title: "Payment failed",
-    body: `A payment from ${studentLabel} failed. Billing will show as past due.`,
+    body: `${new Intl.NumberFormat("en-CA", { style: "currency", currency: invoice.currency.toUpperCase() }).format(invoice.amount_remaining / 100)} outstanding.`,
+    studentLabel,
+    studentProfileId: subscriptionRow.student_profile_id,
     category: "billing_alerts",
     includeAdmins: true,
   });

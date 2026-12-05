@@ -13,7 +13,7 @@ const code = ts.transpileModule(await readFile(new URL('../src/app/api/enrollmen
 for (const [paymentType, external, expected] of [
   ['waived', false, 'Payment waived.'],
   ['free', false, 'No payment required.'],
-  ['waived', true, 'Payment is handled outside Madrasa.'],
+  ['waived', true, 'Payment handled externally.'],
 ]) test(`confirmed ${external ? 'external' : paymentType} enrollment reports its arrangement without claiming a charge`, async () => {
   const emails = [], pushes = [], activated = [];
   const db = {
@@ -45,9 +45,11 @@ for (const [paymentType, external, expected] of [
   assert.equal(activated.length, 1);
   assert.equal(emails.length, 1);
   assert.equal(emails[0].title, 'Enrollment confirmed');
-  assert.match(emails[0].subject, /Student/);
+  assert.equal(emails[0].subject,'Enrollment confirmed · Class');
+  assert.ok(emails[0].preview.startsWith('Student. '));
+  assert.ok(emails[0].message.startsWith('Student · Class\n'));
   assert.ok(emails[0].message.endsWith(expected));
-  assert.equal(pushes[0].title, 'Enrollment confirmed');
+  assert.equal(pushes[0].title, 'Enrollment confirmed · Class');
   assert.doesNotMatch(emails[0].message, /Payment received|paid today/);
 });
 

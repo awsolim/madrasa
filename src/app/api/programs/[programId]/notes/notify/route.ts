@@ -64,20 +64,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (!mosque) {
       return Response.json({ ok: true });
     }
+    const { data: recipient } = await supabase.from("profiles").select("full_name").eq("id", note.recipient_profile_id).maybeSingle();
+    const studentLabel = recipient?.full_name || "Student";
 
       await sendPushNotification(supabase, {
       recipientProfileIds: [note.recipient_profile_id],
-      title: `New note: ${program.title}`,
-      body: notificationBody(note.message, note.attachments),
+      title: `New note · ${program.title}`,
+      body: `${studentLabel}. ${notificationBody(note.message, note.attachments)}`,
       url: `/m/${mosque.slug}/portal/announcements?tab=notes`,
       category: "messages",
     });
     await sendProfileNotificationEmails(supabase, [note.recipient_profile_id], {
       eventKey: `student-note:${note.id}`,
       category: "messages",
-      subject: `New note: ${program.title}`,
-      title: `A Note Was Added for ${program.title}`,
-      message: notificationBody(note.message, note.attachments),
+      subject: `New note · ${program.title}`,
+      title: "New note",
+      preview: `${studentLabel}. ${notificationBody(note.message, note.attachments)}`,
+      message: `${studentLabel} · ${program.title}\n${notificationBody(note.message, note.attachments)}`,
       action: { label: "View Note", href: getTenantAppUrl(mosque.slug, "/portal/announcements?tab=notes") },
     }).catch(() => null);
 
