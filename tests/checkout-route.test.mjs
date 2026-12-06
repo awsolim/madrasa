@@ -89,6 +89,14 @@ test('an adult self-registration does not require a parent-child link',async()=>
 test('abandoned checkout does not prevent a fresh checkout attempt',async()=>{
   const {run}=checkout({existing:{status:'checkout_started'}});assert.equal((await run()).status,200);
 });
+test('restarting after cancellation cannot attach the old subscription lifecycle to the new checkout',async()=>{
+  const h=checkout({existing:{status:'canceled',stripe_subscription_id:'sub_old',stripe_customer_id:'cus_old',ended_at:'2026-12-01',current_period_end:'2027-01-01',cancel_at_period_end:true}});
+  assert.equal((await h.run()).status,200);
+  const saved=h.calls.saved[0];
+  for(const field of ['stripe_subscription_id','stripe_customer_id','stripe_subscription_schedule_id','ended_at','current_period_start','current_period_end','payment_paused_until','payment_waived_reason','payment_waived_at'])assert.equal(saved[field],null,field);
+  assert.equal(saved.payment_paused,false);assert.equal(saved.payment_waived,false);
+  assert.equal(saved.cancel_at_period_end,false);assert.equal(saved.stripe_checkout_session_id,'cs_synthetic');
+});
 test('a failed profile read is a connection error, not an incomplete-profile decision',async()=>{
   const h=checkout({profileError:{message:'Connection timed out'}});
   const response=await h.run();assert.equal(response.status,500);

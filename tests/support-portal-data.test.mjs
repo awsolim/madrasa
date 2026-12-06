@@ -7,7 +7,7 @@ import {supportPortalFixture} from './helpers/support-portal-fixture.mjs';
 import {isCurrentEnrollmentStatus} from '../src/lib/programs/enrollment-status.ts';
 const source=await readFile(new URL('../src/lib/support-view/portal-data.ts',import.meta.url),'utf8');
 const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-function harness() {
+function harness(tweak=()=>{}) {
  const tables=structuredClone(supportPortalFixture.tables),calls=[],exports={};
  tables.notification_delivery_preferences=[];tables.push_subscriptions=[];
  tables.profiles.push({id:'foreign-child',full_name:'Unrelated Child',email:'private@example.test'});
@@ -16,8 +16,10 @@ function harness() {
  tables.enrollment_requests.push({id:'foreign-request',mosque_id:'mosque',program_id:tables.programs[0].id,parent_profile_id:'parent',student_profile_id:'foreign-child'});
  tables.program_subscriptions[0].mosque_id='mosque';tables.program_subscriptions[0].stripe_customer_id='must-not-expose';
  tables.program_student_notes[0].mosque_id='mosque';
+ tweak(tables);
  const db={from(name){calls.push(['from',name]);let data=[...(tables[name]??[])],fields='*';const q={
   select(value){fields=value;return q;},eq(field,value){data=data.filter(row=>row[field]===value);return q;},
+  or(expression){const terms=expression.split(',').map(term=>term.split('.eq.'));data=data.filter(row=>terms.some(([field,value])=>row[field]===value));return q;},
   in(field,values){data=data.filter(row=>values.includes(row[field]));return q;},order(){return q;},limit(n){data=data.slice(0,n);return q;},
   then(yes,no){return Promise.resolve({data:fields==='*'?data:data.map(row=>Object.fromEntries(fields.split(',').map(field=>[field,row[field]??null]))),error:null}).then(yes,no);},
   insert(){throw Error('mutation');},update(){throw Error('mutation');},delete(){throw Error('mutation');},upsert(){throw Error('mutation');},
@@ -33,6 +35,21 @@ test('server portal reads exclude other families and foreign-tenant links, and d
  assert.equal(bundle.profile.id,'parent');assert.equal(bundle.tables.program_student_notes.length,1);
  assert.ok(h.calls.some(c=>c[0]==='rpc'));
  assert.doesNotMatch(source,/\.insert\(|\.update\(|\.delete\(|\.upsert\(|auth\.admin|generateLink|setSession/);
+});
+test('parent support portal includes their own registration alongside two linked children',async()=>{
+ const h=harness(tables=>{
+  const template=tables.enrollment_requests[0];
+  tables.profiles.push({id:'second-child',full_name:'Second Child'});
+  tables.parent_child_links.push({mosque_id:'mosque',parent_profile_id:'parent',child_profile_id:'second-child'});
+  tables.enrollment_requests.push({...template,id:'self-request',student_profile_id:'parent',parent_profile_id:null},{...template,id:'second-request',student_profile_id:'second-child'});
+  tables.program_subscriptions.push({id:'self-sub',mosque_id:'mosque',program_id:template.program_id,student_profile_id:'parent',parent_profile_id:null,status:'checkout_started'});
+  tables.withdrawal_requests.push({id:'self-withdrawal',mosque_id:'mosque',program_id:template.program_id,student_profile_id:'parent',parent_profile_id:null});
+ });
+ const bundle=await h.run();
+ assert.deepEqual(bundle.tables.enrollment_requests.map(r=>r.student_profile_id).sort(),['child','parent','second-child']);
+ assert.ok(bundle.tables.program_subscriptions.some(s=>s.id==='self-sub'));
+ assert.ok(bundle.tables.withdrawal_requests.some(s=>s.id==='self-withdrawal'));
+ assert.equal(bundle.tables.parent_child_links.length,2);
 });
 test('public detail hydration is bounded and authorized before any snapshot reaches the browser',async()=>{
  const h=harness();const bundle=await h.run();

@@ -1019,6 +1019,9 @@ function financePaymentStatus(row: FinanceEnrollmentRow, program: Program | null
 
 
 function checkedSubscriptionStatus(row: FinanceEnrollmentRow, standing: PaymentStanding | null, loaded: boolean, error: string | null) {
+  // Legacy checkout rows can still carry a previous canceled subscription ID.
+  // Its history is not the lifecycle of this unfinished registration attempt.
+  if (row.subscription?.status?.toLowerCase() === "checkout_started") return "Setup pending";
   if (!loaded) return "Checking…";
   if (error) return "Not verified";
   const live = standing?.subscription;

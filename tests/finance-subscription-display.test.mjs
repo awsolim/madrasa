@@ -10,6 +10,10 @@ const code=ts.transpileModule(definitions+'\nexports.check=checkedSubscriptionSt
 const exports={};new Function('exports',code)(exports);
 const row={enrollment:{status:'active'},subscription:{stripe_subscription_id:'sub_current',status:'past_due'}};
 const standing={check:{label:'Paid externally',group:'current'},subscription:{id:'sub_current',status:'active',cancelAtPeriodEnd:false,paused:false}};
+test('a new checkout is setup pending even when a legacy row retains an old canceled subscription ID',()=>{
+ const pending={...row,subscription:{...row.subscription,status:'checkout_started'}};
+ assert.equal(exports.check(pending,{...standing,subscription:{...standing.subscription,status:'canceled'}},true,null),'Setup pending');
+});
 test('a paid-external invoice can display fresh Active lifecycle instead of a stale cached Past due label',()=>{
  assert.equal(exports.check(row,standing,true,null),'Active');assert.equal(row.subscription.status,'past_due','display refresh does not mutate cached data or Stripe');
  assert.equal(exports.check(row,{...standing,subscription:{...standing.subscription,status:'past_due'}},true,null),'Past due');

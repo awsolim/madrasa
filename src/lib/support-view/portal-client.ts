@@ -13,7 +13,7 @@ export function createSupportPortalClient(bundle: PortalBundle, slug: string) {
   const children = table("profiles").filter(row => table("parent_child_links").some(link => link.child_profile_id === row.id));
   const programs = table("programs"), tracks = table("program_tracks"), enrollments = table("enrollments");
   const requests = table("enrollment_requests");
-  const visibleRequests = requests.filter(row => !row.student_dismissed_at);
+  const visibleRequests = requests.filter(row => !row.student_dismissed_at || row.status === "approved" && !row.admission_completed_at);
   const people = table("profiles");
   // This is UI identity data, not a JWT or a usable Supabase/Stripe credential.
   const session = { access_token: "support-view-no-login-token", refresh_token: "", expires_in: 0, token_type: "readonly",
@@ -43,7 +43,7 @@ export function createSupportPortalClient(bundle: PortalBundle, slug: string) {
         requests: table("withdrawal_requests").filter(r => r.program_id === program?.id && r.status === "pending"), enrolledStudentIds: [...new Set(enrollments.filter(e => e.program_id === program?.id && current(e)).map(e => e.student_profile_id))] };
     } else if (name === "get_registration_confirmation_snapshot") {
       const request = requests.find(r => r.id === args.p_request_id);
-      data = request ? { error: null, mosque: table("mosques")[0], request, program: programs.find(p => p.id === request.program_id), track: tracks.find(t => t.id === request.program_track_id), student: people.find(p => p.id === request.student_profile_id), parent: profile.account_type === "parent" ? profile : null } : { error: "Registration unavailable.", request: null };
+      data = request ? { error: null, mosque: table("mosques")[0], request, program: programs.find(p => p.id === request.program_id), track: tracks.find(t => t.id === request.program_track_id), student: people.find(p => p.id === request.student_profile_id), parent: people.find(p => p.id === request.parent_profile_id) ?? null } : { error: "Registration unavailable.", request: null };
     } else if (name === "get_student_inbox_snapshot") data = { ...common, requests: visibleRequests, programs, programTracks: tracks,
       withdrawals: table("withdrawal_requests").filter(w => !w.student_dismissed_at), notes: table("program_student_notes"),
       requestStudents: people, noteStudents: people, requestParents: [profile], requestReviewers: people,

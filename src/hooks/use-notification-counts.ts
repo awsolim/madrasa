@@ -50,6 +50,7 @@ function onResume() {
   onNotificationsChanged();
 }
 function useNotificationChanges(key: string | null) {
+  const pathname = usePathname();
   useEffect(() => {
     if (!key) return;
     if (watchedKeys.size === 0) {
@@ -57,6 +58,7 @@ function useNotificationChanges(key: string | null) {
       document.addEventListener("visibilitychange", onResume);
       window.addEventListener("online", onResume);
       window.addEventListener("focus", onResume);
+      notificationPoll = window.setInterval(onResume, 60_000);
     }
     watchedKeys.set(key, (watchedKeys.get(key) ?? 0) + 1);
     return () => {
@@ -68,10 +70,19 @@ function useNotificationChanges(key: string | null) {
         document.removeEventListener("visibilitychange", onResume);
         window.removeEventListener("online", onResume);
         window.removeEventListener("focus", onResume);
+        window.clearInterval(notificationPoll);
       }
     };
   }, [key]);
+  useEffect(() => {
+    if (!key || Date.now() - (navigationRefresh.get(key) ?? 0) < 20_000) return;
+    navigationRefresh.set(key, Date.now());
+    invalidateQuery(key);
+  }, [key, pathname]);
 }
+
+let notificationPoll: number | undefined;
+const navigationRefresh = new Map<string, number>();
 
 export function useStudentNotificationCounts(slug: string) {
   const userId = useSessionUserId();
@@ -92,9 +103,7 @@ export function useTeacherNotificationCounts(slug: string) {
   return { requestCount, actionRequired, totalCount: actionRequired ? Math.max(requestCount, 1) : requestCount };
 }
 
-const adminNavigationRefresh = new Map<string, number>();
 export function useAdminNotificationCounts(slug: string) {
-  const pathname = usePathname();
   const userId = useSessionUserId();
   const key = slug && userId ? `notification-counts:admin:${slug}:${userId}` : null;
   const { data, error } = useCachedQuery<AdminNotificationCounts>(key, async () => {
@@ -103,10 +112,5 @@ export function useAdminNotificationCounts(slug: string) {
     return result.data as unknown as AdminNotificationCounts;
   }, { staleTimeMs: 20_000, persist: false });
   useNotificationChanges(key);
-  useEffect(() => {
-    if (!key || Date.now() - (adminNavigationRefresh.get(key) ?? 0) < 20_000) return;
-    adminNavigationRefresh.set(key, Date.now());
-    invalidateQuery(key);
-  }, [key, pathname]);
   return { unreadCount: data?.unreadCount ?? 0, attentionCount: data?.attentionCount ?? 0, attentionUnreadCount: data?.attentionUnreadCount ?? 0, recentUnreadCount: data?.recentUnreadCount ?? 0, loaded: Boolean(data), error };
 }

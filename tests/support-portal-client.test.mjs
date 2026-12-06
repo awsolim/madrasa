@@ -8,6 +8,20 @@ import {isCurrentEnrollmentStatus} from '../src/lib/programs/enrollment-status.t
 const compile=async path=>ts.transpileModule(await readFile(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const exports={};vm.runInNewContext(await compile('../src/lib/support-view/portal-client.ts'),{exports,structuredClone,URL,Set,Promise,require:()=>({isCurrentEnrollmentStatus})});
 const client=()=>exports.createSupportPortalClient(structuredClone(supportPortalFixture),'demo');
+test('action-needed in support view survives read receipts and legacy dismissal for self and children',async()=>{
+ const bundle=structuredClone(supportPortalFixture);
+ const child=bundle.tables.enrollment_requests[0];
+ bundle.tables.enrollment_requests.push({...child,id:'self',student_profile_id:'parent',parent_profile_id:null,student_dismissed_at:'2026-12-01'});
+ for(const request of bundle.tables.enrollment_requests)bundle.tables.teacher_notification_state.push({notification_key:[request.id,request.status,request.reviewed_at].join(':'),seen_at:'2026-12-01'});
+ const c=exports.createSupportPortalClient(bundle,'demo');
+ assert.equal((await c.rpc('get_registration_confirmation_snapshot',{p_slug:'demo',p_request_id:'self'})).data.parent,null);
+ const counts=(await c.rpc('get_notification_counts',{p_slug:'demo',p_audience:'student'})).data;
+ assert.equal(counts.actionRequired,true);assert.equal(counts.requestCount,2);
+ assert.equal((await c.rpc('get_student_inbox_snapshot',{p_slug:'demo'})).data.requests.length,2);
+ for(const request of bundle.tables.enrollment_requests)request.admission_completed_at='2026-12-02';
+ const completed=exports.createSupportPortalClient(bundle,'demo');
+ assert.equal((await completed.rpc('get_notification_counts',{p_slug:'demo'})).data.actionRequired,false);
+});
 test('portal identity is the selected parent with no usable auth credential',async()=>{
  const c=client(),{data}=await c.auth.getSession();assert.equal(data.session.user.id,'parent');
  assert.equal(data.session.access_token,'support-view-no-login-token');assert.equal(data.session.refresh_token,'');

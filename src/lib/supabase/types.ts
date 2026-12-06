@@ -490,6 +490,7 @@ export type Database = {
           payment_waived: boolean;
           payment_waived_reason: string | null;
           payment_waived_at: string | null;
+          ended_at: string | null;
           created_at: string;
           updated_at: string;
         };

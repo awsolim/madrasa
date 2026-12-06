@@ -7390,6 +7390,7 @@ export async function fetchApplicantApplications(slug: string, userId: string | 
 }
 
 function useApplicantApplications(slug: string) {
+  const pathname = usePathname();
   const [session, setSession] = useState<ReturnType<typeof getCachedSessionSnapshot>>(() => getCachedSessionSnapshot());
 
   useEffect(() => {
@@ -7411,6 +7412,7 @@ function useApplicantApplications(slug: string) {
   const userId = session?.user.id ?? null;
   const key = session === undefined ? null : `student-applications:${slug}:${userId ?? "guest"}`;
   const { data, loading, error: queryError, refetch } = useCachedQuery(key, () => fetchApplicantApplications(slug, userId));
+  useRefreshOnReturn(Boolean(userId) && pathname === `/m/${slug}/portal/classes`, refetch);
   const result = data ?? emptyApplicantApplicationsResult;
 
   return { rows: result.rows, loading, error: result.error ?? queryError, reload: refetch };

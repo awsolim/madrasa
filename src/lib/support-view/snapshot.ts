@@ -17,20 +17,23 @@ function checked<T>(result: { data: T[] | null; error: unknown }, label: string,
 
 export async function loadSupportSnapshot(db: DB, { mosque, profile }: Context): Promise<SupportSnapshot> {
   const links = profile.account_type === "parent" ? checked(await db.from("parent_child_links").select("child_profile_id").eq("mosque_id", mosque.id).eq("parent_profile_id", profile.id).limit(51), "family links", 50) : [];
-  const ids = profile.account_type === "parent" ? links.map(link => link.child_profile_id) : [profile.id];
+  const childIds = links.map(link => link.child_profile_id);
+  const ids = [profile.id, ...childIds];
+  const ownership = profile.account_type === "parent"
+    ? `student_profile_id.eq.${profile.id},parent_profile_id.eq.${profile.id}` : `student_profile_id.eq.${profile.id}`;
   const programs = checked(await db.from("programs").select(programFields).eq("mosque_id", mosque.id).order("created_at", { ascending: false }).limit(501), "classes");
   const programIds = programs.map(program => program.id);
   const [childrenResult, enrollmentsResult, requestsResult, subscriptionsResult, stateResult] = await Promise.all([
-    links.length ? db.from("profiles").select("id,full_name,email,phone_number,account_type,date_of_birth,gender").in("id", ids).limit(51) : { data: [], error: null },
+    links.length ? db.from("profiles").select("id,full_name,email,phone_number,account_type,date_of_birth,gender").in("id", childIds).limit(51) : { data: [], error: null },
     ids.length && programIds.length ? db.from("enrollments").select("id,program_id,student_profile_id,program_track_id,status,created_at").in("program_id", programIds).in("student_profile_id", ids).limit(501) : { data: [], error: null },
-    db.from("enrollment_requests").select(requestFields).eq("mosque_id", mosque.id).eq(profile.account_type === "parent" ? "parent_profile_id" : "student_profile_id", profile.id).is("student_dismissed_at", null).order("requested_at", { ascending: false }).limit(501),
-    db.from("program_subscriptions").select("program_id,student_profile_id,status").eq("mosque_id", mosque.id).eq(profile.account_type === "parent" ? "parent_profile_id" : "student_profile_id", profile.id).limit(501),
+    db.from("enrollment_requests").select(`${requestFields},student_dismissed_at`).eq("mosque_id", mosque.id).or(ownership).order("requested_at", { ascending: false }).limit(501),
+    db.from("program_subscriptions").select("program_id,student_profile_id,status").eq("mosque_id", mosque.id).or(ownership).limit(501),
     db.from("teacher_notification_state").select("notification_key,seen_at,dismissed_at").eq("user_id", profile.id).limit(1001),
   ]);
   const children = checked(childrenResult, "children", 50);
   const enrollments = checked(enrollmentsResult, "enrollments");
   // A historical parent ID is insufficient: the current family link is required.
-  const requests = checked(requestsResult, "applications").filter(row => ids.includes(row.student_profile_id) && programIds.includes(row.program_id));
+  const requests = checked(requestsResult, "applications").filter(row => ids.includes(row.student_profile_id) && programIds.includes(row.program_id) && (!row.student_dismissed_at || row.status === "approved" && !row.admission_completed_at));
   const subscriptions = checked(subscriptionsResult, "subscriptions").filter(row => row.student_profile_id && ids.includes(row.student_profile_id) && row.program_id && programIds.includes(row.program_id));
   const notificationState = checked(stateResult, "notification state", 1000);
   const seen = new Set(notificationState.filter(row => row.seen_at).map(row => row.notification_key));
@@ -43,7 +46,7 @@ export async function loadSupportSnapshot(db: DB, { mosque, profile }: Context):
     enrollmentIds.length ? db.from("enrollment_tracks").select("enrollment_id,program_track_id").in("enrollment_id", enrollmentIds).limit(501) : { data: [], error: null },
     activeIds.length ? db.from("program_announcements").select("id,program_id,message,created_at,target_program_track_ids,deleted_at").in("program_id", activeIds).order("created_at", { ascending: false }).limit(101) : { data: [], error: null },
     activeIds.length && ids.length ? db.from("program_student_notes").select("id,program_id,student_profile_id,message,created_at,seen_at").eq("mosque_id", mosque.id).in("program_id", activeIds).in("student_profile_id", ids).eq("recipient_profile_id", profile.id).order("created_at", { ascending: false }).limit(101) : { data: [], error: null },
-    db.from("withdrawal_requests").select("id,program_id,student_profile_id,status,requested_at,reviewed_at").eq("mosque_id", mosque.id).eq(profile.account_type === "parent" ? "parent_profile_id" : "student_profile_id", profile.id).is("student_dismissed_at", null).order("requested_at", { ascending: false }).limit(101),
+    db.from("withdrawal_requests").select("id,program_id,student_profile_id,status,requested_at,reviewed_at").eq("mosque_id", mosque.id).or(profile.account_type === "parent" ? `${ownership},requested_by.eq.${profile.id}` : ownership).is("student_dismissed_at", null).order("requested_at", { ascending: false }).limit(101),
   ]);
   const tracks = checked(tracksResult, "class sections");
   const enrollmentTracks = checked(enrollmentTracksResult, "selected sections");

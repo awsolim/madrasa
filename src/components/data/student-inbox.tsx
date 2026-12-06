@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -782,6 +782,8 @@ type CachedStudentInboxPage = {
 };
 
 export function InboxAnnouncementsData({ slug }: { slug: string }) {
+  const pathname = usePathname();
+  const inboxActive = pathname === `/m/${slug}/portal/announcements`;
   const router = useRouter();
   const searchParams = useSearchParams();
   const [initialInbox] = useState(() => readPrivatePage<CachedStudentInboxPage>(`student-inbox:${slug}:${getCachedSessionSnapshot()?.user.id ?? "unresolved"}`));
@@ -1109,9 +1111,16 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
   }
 
   useEffect(() => {
+    if (!inboxActive) return;
     const timeout = window.setTimeout(() => {
-      void loadInbox(false);
+      void loadInbox();
     }, 0);
+    const refreshVisibleInbox = () => {
+      if (document.visibilityState === "visible") void loadInbox();
+    };
+    const poll = window.setInterval(refreshVisibleInbox, 60_000);
+    window.addEventListener("tareeqah:workspace-reselect", refreshVisibleInbox);
+    document.addEventListener("visibilitychange", refreshVisibleInbox);
     const invalidateInbox = () => {
       const userId = getCachedSessionSnapshot()?.user.id;
       if (userId) invalidatePrivateSnapshots(`student-inbox-raw:${slug}:${userId}`);
@@ -1119,10 +1128,13 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
     window.addEventListener("tareeqah:notifications-changed", invalidateInbox);
     return () => {
       window.clearTimeout(timeout);
+      window.clearInterval(poll);
+      window.removeEventListener("tareeqah:workspace-reselect", refreshVisibleInbox);
+      document.removeEventListener("visibilitychange", refreshVisibleInbox);
       window.removeEventListener("tareeqah:notifications-changed", invalidateInbox);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug]);
+  }, [slug, inboxActive]);
 
   async function dismissRequests(requestIds: string[]) {
     if (!requestIds.length) {

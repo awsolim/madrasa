@@ -21,7 +21,7 @@ function fixture(){
   withdrawal_requests:[],
  };
  const queries=[];
- const db={from(table){const filters=[];let limit=Infinity;const q={select(){return q},eq(k,v){filters.push(row=>row[k]===v);return q},in(k,v){filters.push(row=>v.includes(row[k]));return q},is(k,v){filters.push(row=>row[k]===v);return q},order(){return q},limit(value){limit=value;return q},then(yes,no){queries.push(table);return Promise.resolve({data:(tables[table]||[]).filter(row=>filters.every(filter=>filter(row))).slice(0,limit),error:null}).then(yes,no)}};return q}};
+ const db={from(table){const filters=[];let limit=Infinity;const q={select(){return q},eq(k,v){filters.push(row=>row[k]===v);return q},or(expression){const terms=expression.split(',').map(term=>term.split('.eq.'));filters.push(row=>terms.some(([field,value])=>row[field]===value));return q},in(k,v){filters.push(row=>v.includes(row[k]));return q},is(k,v){filters.push(row=>row[k]===v);return q},order(){return q},limit(value){limit=value;return q},then(yes,no){queries.push(table);return Promise.resolve({data:(tables[table]||[]).filter(row=>filters.every(filter=>filter(row))).slice(0,limit),error:null}).then(yes,no)}};return q}};
  const exports={};vm.runInNewContext(code,{exports,Date,Set,Error,require:name=>name==='server-only'?{}:{isCurrentEnrollmentStatus}});
  return{tables,queries,run:()=>exports.loadSupportSnapshot(db,{mosque,profile:parent,actorId:'admin'})};
 }
@@ -39,4 +39,10 @@ test('viewing Inbox never writes read state and respects track, join-date and di
  assert.equal(data.messages.find(row=>row.id==='note').unread,true);
  assert.equal(h.tables.program_student_notes[0].seen_at,null);
  assert.equal(h.tables.teacher_notification_state.length,0);
+});
+test('legacy support snapshot includes parent self registration without listing the parent as a child',async()=>{
+ const h=fixture();h.tables.enrollment_requests.push({...h.tables.enrollment_requests[0],id:'self',student_profile_id:'parent',parent_profile_id:null,student_dismissed_at:'2026-12-01'});
+ h.tables.program_subscriptions.push({mosque_id:'mosque',program_id:'class',student_profile_id:'parent',parent_profile_id:null,status:'checkout_started'});
+ const result=await h.run();assert.ok(result.requests.some(r=>r.id==='self'));assert.ok(result.subscriptions.some(s=>s.student_profile_id==='parent'));
+ assert.equal(result.children.some(c=>c.id==='parent'),false);
 });

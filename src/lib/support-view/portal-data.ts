@@ -31,9 +31,10 @@ export async function loadSupportPortal(db: DB, { mosque, profile }: Context): P
   const catalog = await rows(db.from("programs").select("*").eq("mosque_id", mosque.id).limit(1001), "classes");
   const catalogIds = ids(catalog);
   tables.enrollments = catalogIds.length ? await rows(db.from("enrollments").select("*").in("program_id", catalogIds).in("student_profile_id", familyIds).limit(1001), "enrollments") : [];
-  const ownerField = profile.account_type === "parent" ? "parent_profile_id" : "student_profile_id";
-  tables.enrollment_requests = (await rows(db.from("enrollment_requests").select("*").eq("mosque_id", mosque.id).eq(ownerField, profile.id).in("student_profile_id", familyIds).order("requested_at", { ascending: false }).limit(1001), "applications"));
-  tables.withdrawal_requests = await rows(db.from("withdrawal_requests").select("*").eq("mosque_id", mosque.id).eq(ownerField, profile.id).in("student_profile_id", familyIds).limit(1001), "withdrawals");
+  const ownership = profile.account_type === "parent"
+    ? `student_profile_id.eq.${profile.id},parent_profile_id.eq.${profile.id}` : `student_profile_id.eq.${profile.id}`;
+  tables.enrollment_requests = await rows(db.from("enrollment_requests").select("*").eq("mosque_id", mosque.id).or(ownership).in("student_profile_id", familyIds).order("requested_at", { ascending: false }).limit(1001), "applications");
+  tables.withdrawal_requests = await rows(db.from("withdrawal_requests").select("*").eq("mosque_id", mosque.id).or(profile.account_type === "parent" ? `${ownership},requested_by.eq.${profile.id}` : ownership).in("student_profile_id", familyIds).limit(1001), "withdrawals");
   const owned = new Set([...ids(tables.enrollments, "program_id"), ...ids(tables.enrollment_requests, "program_id")]);
   tables.programs = catalog.filter(row => owned.has(String(row.id)) || row.is_active === true && row.publication_status === "published" && row.lifecycle_status !== "archived");
   const programIds = ids(tables.programs);
@@ -41,7 +42,7 @@ export async function loadSupportPortal(db: DB, { mosque, profile }: Context): P
     ? rows(db.from(name).select(fields).in("program_id", programIds).limit(1001), name) : [];
   const [tracks, sessions, details, subscriptions, payments, notificationState] = await Promise.all([
     related("program_tracks"), related("program_sessions"), related("program_details"),
-    rows(db.from("program_subscriptions").select("id,mosque_id,program_id,student_profile_id,parent_profile_id,program_track_id,enrollment_request_id,status,payment_type,amount_cents,currency,current_period_start,current_period_end,cancel_at_period_end").eq("mosque_id", mosque.id).eq(ownerField, profile.id).in("student_profile_id", familyIds).limit(1001), "subscriptions"),
+    rows(db.from("program_subscriptions").select("id,mosque_id,program_id,student_profile_id,parent_profile_id,program_track_id,enrollment_request_id,status,payment_type,amount_cents,currency,current_period_start,current_period_end,cancel_at_period_end").eq("mosque_id", mosque.id).or(ownership).in("student_profile_id", familyIds).limit(1001), "subscriptions"),
     programIds.length ? rows(db.from("program_payments").select("id,program_id,student_profile_id,amount_cents,currency,paid_at,tax_receipt_status").in("program_id", programIds).in("student_profile_id", familyIds).order("paid_at", { ascending: false }).limit(1001), "payments") : [],
     rows(db.from("teacher_notification_state").select("notification_key,seen_at,dismissed_at,user_id").eq("user_id", profile.id).limit(1001), "notification state"),
   ]);

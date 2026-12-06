@@ -33,12 +33,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ prog
       while (cursor < rows.length) {
         const row = rows[cursor++];
         const name = students.data?.find(s => s.id === row.student_profile_id)?.full_name || "Student";
-        if (!row.stripe_subscription_id) { entries.push({ id: row.id, name, status: row.payment_waived ? "Payment waived" : "No recurring subscription", bills: [], canUpdate: false }); continue; }
+        const registering = row.status?.toLowerCase() === "checkout_started";
+        if (!row.stripe_subscription_id) { entries.push({ id: row.id, name, status: registering ? "checkout_started" : row.payment_waived ? "Payment waived" : "No recurring subscription", bills: [], canUpdate: false }); continue; }
         try {
           const sub = await verifiedFamilySubscription(row);
           const check = await checkStripeBilling(getStripe(), sub.id, familyStripeOptions(row), deadline);
           const update = await db.from("subscription_payment_method_updates").select("status,operation_id").eq("subscription_id", row.id).maybeSingle();
-          entries.push({ id: row.id, name, status: sub.status, check, bills: check.bills, canUpdate: canUpdateMethod(sub.status), updateStatus: update.error ? null : update.data?.status, updateOperation: update.error ? null : update.data?.operation_id });
+          // Legacy rows may retain a prior canceled subscription during a new
+          // checkout. Keep its real invoices, but don't call the new attempt ended.
+          entries.push({ id: row.id, name, status: registering ? "checkout_started" : sub.status, check, bills: check.bills, canUpdate: !registering && canUpdateMethod(sub.status), updateStatus: update.error ? null : update.data?.status, updateOperation: update.error ? null : update.data?.operation_id });
         } catch { entries.push({ id: row.id, name, status: "Could not check payments", error: true, bills: [], canUpdate: false }); }
       }
     }));
@@ -52,6 +55,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const body = await request.json();
     const row = rows.find(r => r.id === body.subscriptionId);
     if (!row || !["pay", "update"].includes(body.action)) return Response.json({ error: "Payment access required." }, { status: 403, headers });
+    if (body.action === "update" && row.status?.toLowerCase() === "checkout_started") return Response.json({ error: "Complete registration from your approved application first." }, { status: 409, headers });
     const sub = await verifiedFamilySubscription(row);
     const stripe = getStripe(), options = familyStripeOptions(row);
     if (body.action === "pay") {
