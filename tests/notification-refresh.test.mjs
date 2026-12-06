@@ -11,7 +11,7 @@ function fixture(){
  const win={addEventListener:(n,f)=>listeners.set(n,f),removeEventListener:n=>listeners.delete(n),setInterval:f=>{intervals.set(++seq,f);return seq;},clearInterval:id=>intervals.delete(id)};
  const exports={};vm.runInNewContext(code,{exports,window:win,document:doc,Date:{now:()=>time},Map,require:name=>{
   if(name==='react')return{useEffect:f=>effects.push(f)};
-  if(name==='next/navigation')return{usePathname:()=>path};
+  if(name.endsWith('/workspace-navigation'))return{useWorkspacePathname:()=>path};
   if(name.endsWith('/query-cache'))return{invalidateQuery:k=>invalidated.push(k)};
   return{};
  }});

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useWorkspacePathname as usePathname } from "@/components/layout/workspace-navigation";
 import type { NotificationCounts } from "@/lib/notifications/inbox";
 import { getCachedSessionSnapshot, loadCachedSession, subscribeCachedSession } from "@/lib/client-cache";
 import { invalidateQuery, useCachedQuery } from "@/lib/query-cache";
