@@ -9,29 +9,45 @@ const uuid = {};
 vm.runInNewContext(compile(await readFile(new URL('../src/lib/support-view/uuid.ts',import.meta.url),'utf8')),{exports:uuid});
 const code=compile((await readFile(new URL('../src/components/data/admin-support-view.tsx',import.meta.url),'utf8'))+'\nexport { SupportFrame };');
 const programId='6cb4630d-5d08-4f36-9b5b-35b59e8e8620';
-function fixture(onResult) {
+function fixture(onResult,initialOrigin=null) {
  const effects=[],listeners=new Map(),requests=[],messages=[],exports={};
  const child={postMessage:(body,origin)=>{messages.push({body,origin});onResult?.(body,origin);}};
- let ref=0;
+ let ref=0,origin=initialOrigin,escape;
+ const navigation=[];
  vm.runInNewContext(code,{exports,Response,URL,Error,encodeURIComponent,document:{body:{}},
   window:{location:{origin:'https://demo.madrasa.ca'},addEventListener:(name,callback)=>listeners.set(name,callback),removeEventListener:name=>listeners.delete(name)},
   fetch:async(url,options)=>{requests.push({url,options});return{ok:true,status:200,json:async()=>({title:'Quran Class',entries:[]})};},
   require:name=>{
    if(name==='react/jsx-runtime')return jsx;
-   if(name==='react')return{useEffect:fn=>effects.push(fn),useState:value=>[value,()=>{}],useRef:()=>({current:ref++===0?{contentWindow:child}:null})};
+   if(name==='react')return{useEffect:fn=>effects.push(fn),useState:value=>[typeof value==='function'?value():value,()=>{}],useRef:()=>({current:ref++===0?{contentWindow:child}:null})};
    if(name==='react-dom')return{createPortal:tree=>tree};
    if(name.endsWith('/use-notification-counts'))return{useSessionUserId:()=> 'admin'};
-   if(name.endsWith('/use-modal-behavior'))return{useHideMobileChromeWhileMounted(){},useModalFocusTrap(){}};
+   if(name.endsWith('/use-modal-behavior'))return{useHideMobileChromeWhileMounted(){},useModalFocusTrap:(_ref,_active,close)=>{escape=close;}};
    if(name.endsWith('/client-cache'))return{loadCachedSession:async()=>({user:{id:'admin'},access_token:'admin-only-token'})};
-   if(name.endsWith('/workspace-navigation'))return{useWorkspaceRouter:()=>({}),useWorkspacePathname:()=>'/m/demo/admin/students/parent/view'};
-   if(name.endsWith('/navigation-origin'))return{previousNavigationOrigin:()=>null};
+   if(name.endsWith('/workspace-navigation'))return{useWorkspaceRouter:()=>({back:()=>navigation.push(['back']),replace:href=>navigation.push(['replace',href])}),useWorkspacePathname:()=>'/m/demo/admin/students/parent/view'};
+   if(name.endsWith('/navigation-origin'))return{previousNavigationOrigin:()=>origin};
    if(name.endsWith('/support-view/uuid'))return uuid;
    throw Error(name);
   }
  });
- exports.SupportFrame({slug:'demo',profileId:'parent',viewerId:'admin'});effects.forEach(effect=>effect());
- return{requests,messages,send:async(data,extra={})=>{listeners.get('message')({origin:'https://demo.madrasa.ca',source:child,data:{type:'madrasa:support-read',requestId:'payment-request',...data},...extra});await new Promise(resolve=>setImmediate(resolve));}};
+ const tree=exports.SupportFrame({slug:'demo',profileId:'parent',viewerId:'admin'});effects.forEach(effect=>effect());
+ const findButton=node=>Array.isArray(node)?node.map(findButton).find(Boolean):node?.type==='button'?node:findButton(node?.props?.children??[]);
+ return{requests,messages,navigation,close:()=>findButton(tree).props.onClick(),escape:()=>escape(),setOrigin:value=>{origin=value},send:async(data,extra={})=>{listeners.get('message')({origin:'https://demo.madrasa.ca',source:child,data:{type:'madrasa:support-read',requestId:'payment-request',...data},...extra});await new Promise(resolve=>setImmediate(resolve));}};
 }
+test('close exits directly to the original admin page without stepping through iframe history',()=>{
+ const origin='/m/demo/admin/masjid?notifications=recent',h=fixture(undefined,origin);
+ h.setOrigin('/m/demo/admin/students/another/view');h.close();
+ assert.deepEqual(h.navigation,[['replace',origin]]);
+});
+test('Escape closes directly too; late navigation metadata is respected',()=>{
+ const h=fixture();h.setOrigin('/m/demo/admin/programs/class/finances?studentId=parent');h.escape();
+ assert.deepEqual(h.navigation,[['replace','/m/demo/admin/programs/class/finances?studentId=parent']]);
+});
+test('deep links and another account viewer fall back to Members',()=>{
+ for(const origin of [null,'/m/demo/admin/students/another/view','/m/other/admin/students','/m/demo/portal/classes']){
+  const h=fixture(undefined,origin);h.close();assert.deepEqual(h.navigation,[['replace','/m/demo/admin/students']]);
+ }
+});
 test('canonical production UUIDs are accepted and malformed IDs are rejected',()=>{
  assert.equal(uuid.supportUuid(programId),true);
  assert.equal(uuid.supportUuid('11111111-1111-1111-1111-111111111111'),true);

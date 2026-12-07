@@ -9,7 +9,9 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {profileCompletion} from './helpers/profile-completion.mjs';
 const code=ts.transpileModule(await readFile(new URL('../src/components/auth/family-profile-completion.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const complete={account_type:'parent',full_name:'Parent',phone_number:'+17805551234',gender:'female',date_of_birth:'1980-01-01'};
-function render({profile=complete,userId='parent',required=false,error=null,loading=false,pathname='/m/assiddiq/programs/class/apply'}={}) {
+function render(options={}) {
+  const {profile=complete,required=false,error=null,loading=false,timedOutStage=null,pathname='/m/assiddiq/programs/class/apply'}=options;
+  const userId=Object.hasOwn(options,'userId')?options.userId:'parent';
   const exports={};
   vm.runInNewContext(code,{exports,require:name=>{
     if(name==='react/jsx-runtime')return jsx;
@@ -17,6 +19,7 @@ function render({profile=complete,userId='parent',required=false,error=null,load
     if(name.endsWith('/workspace-link'))return{default:props=>jsx.jsx('a',props)};
     if(name.endsWith('/workspace-navigation'))return{useWorkspacePathname:()=>pathname};
     if(name.endsWith('/use-session-identity'))return{useSessionIdentity:()=>userId};
+    if(name.endsWith('/use-account-check-recovery'))return{useAccountCheckRecovery:()=>timedOutStage,retryAccountCheck(){}};
     if(name.endsWith('/query-cache'))return{useCachedQuery:()=>({data:profile,loading,error,refetch(){}})};
     if(name.endsWith('/supabase/client'))return{};
     if(name.endsWith('/profile-completion'))return profileCompletion;
@@ -55,6 +58,13 @@ test('unresolved identity and loading profiles never expose app content',()=>{
     const html=render({...options,required:true,pathname:'/m/assiddiq/programs'});
     assert.match(html,/Checking your account/);
     assert.doesNotMatch(html,/Existing class content|Complete your account setup/);
+  }
+});
+test('session and profile stalls show recovery without treating the account as a guest or incomplete',()=>{
+  for(const options of [{userId:undefined,loading:true,timedOutStage:'session'},{loading:true,timedOutStage:'profile'}]){
+    const html=render({...options,required:true,pathname:'/m/assiddiq/programs'});
+    assert.match(html,/We couldn’t open your account/);assert.match(html,/Try again/);assert.match(html,/role="alert"/);
+    assert.doesNotMatch(html,/Checking your account|Existing class content|Complete your account setup/);
   }
 });
 test('the app shell gates navigation and page content together',async()=>{

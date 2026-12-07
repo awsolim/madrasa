@@ -17,9 +17,15 @@ function SupportFrame({ slug, profileId, viewerId }: { slug: string; profileId: 
   const router = useWorkspaceRouter(), pathname = useWorkspacePathname();
   const frame = useRef<HTMLIFrameElement>(null), container = useRef<HTMLDivElement>(null);
   const [name, setName] = useState("account");
+  const [originAtOpen] = useState(() => previousNavigationOrigin(pathname,viewerId));
   function exit() {
-    if (previousNavigationOrigin(pathname,viewerId)) router.back();
-    else router.replace(`/m/${slug}/admin/students`);
+    // iframe navigation adds browser history entries too. Closing the viewer
+    // must leave it directly, rather than go back through the member's pages.
+    const origin = originAtOpen ?? previousNavigationOrigin(pathname,viewerId);
+    const adminPath = `/m/${slug}/admin`;
+    const returnHref = origin && (origin === adminPath || origin.startsWith(`${adminPath}/`)) && !/\/view(?:[?#]|$)/.test(origin)
+      ? origin : `${adminPath}/students`;
+    router.replace(returnHref);
   }
   useHideMobileChromeWhileMounted();
   useModalFocusTrap(container,true,exit);
@@ -53,8 +59,8 @@ function SupportFrame({ slug, profileId, viewerId }: { slug: string; profileId: 
   },[slug,profileId,viewerId]);
   if (typeof document === "undefined") return null;
   return createPortal(<div ref={container} role="dialog" aria-modal="true" aria-labelledby="support-view-title" tabIndex={-1} className="fixed inset-0 z-[2147483647] flex flex-col bg-white text-[#26323A] outline-none">
-    <header className="shrink-0 border-b border-[#C9D5CE] bg-[#F4E9CC] px-4 pb-3 pt-[max(12px,env(safe-area-inset-top))]">
-      <div className="flex items-center justify-between gap-3"><div className="min-w-0"><h1 id="support-view-title" className="break-words font-semibold">Viewing {name}</h1><p className="mt-0.5 text-xs text-[#63583C]">Actual portal · Read only · Signed in as admin</p></div><button type="button" onClick={exit} className="press-feedback min-h-11 shrink-0 rounded-md border border-[#B9C3C8] bg-white px-4 font-semibold">Exit</button></div>
+    <header className="shrink-0 border-b border-[#D6DCE0] bg-white px-4 pb-2 pt-[max(8px,env(safe-area-inset-top))]">
+      <div className="flex items-center justify-between gap-3"><div className="min-w-0"><h1 id="support-view-title" className="break-words text-sm font-semibold">Viewing {name}</h1><p className="text-xs text-[#657178]">Read only</p></div><button type="button" onClick={exit} aria-label="Close account view" title="Close account view" className="press-feedback flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#52616A] hover:bg-[#EEF2F3] active:bg-[#DCE3E6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg></button></div>
     </header>
     <iframe ref={frame} tabIndex={0} title="Member portal, read only" src={`/support-view/${encodeURIComponent(slug)}/${encodeURIComponent(profileId)}`} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" className="min-h-0 w-full flex-1 border-0" />
   </div>,document.body);

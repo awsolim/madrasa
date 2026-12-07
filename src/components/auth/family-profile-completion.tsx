@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "@/components/layout/workspace-link";
 import { useWorkspacePathname } from "@/components/layout/workspace-navigation";
 import { useSessionIdentity } from "@/hooks/use-session-identity";
+import { retryAccountCheck, useAccountCheckRecovery } from "@/hooks/use-account-check-recovery";
 import { useCachedQuery } from "@/lib/query-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { completeProfileHref, enrollmentProfileFields, needsFamilyProfileCompletion } from "@/lib/profile-completion";
@@ -15,11 +16,13 @@ export function FamilyProfileCompletion({ slug, required = false, children }: { 
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
   const hidden = /\/(auth|login|signup|forgot-password)(\/|$)/.test(pathname) || (!required && pathname.endsWith("/apply"));
-  const { data: profile, loading, error, refetch } = useCachedQuery(userId && !hidden ? `profile-completion:${userId}` : null, async () => {
+  const { data: profile, loading, error } = useCachedQuery(userId && !hidden ? `profile-completion:${userId}` : null, async () => {
     const result = await createSupabaseBrowserClient().from("profiles").select(enrollmentProfileFields).eq("id", userId!).maybeSingle();
     if (result.error) throw result.error;
     return result.data;
   }, { persist: false, staleTimeMs: 300_000 });
+  const pending = !hidden && userId !== null && !error && (userId === undefined || loading || profile === undefined);
+  const timedOutStage = useAccountCheckRecovery(pending, userId === undefined ? "session" : "profile", hidden ? null : error);
 
   async function signOut() {
     setSigningOut(true);
@@ -33,7 +36,7 @@ export function FamilyProfileCompletion({ slug, required = false, children }: { 
   if (hidden || userId === null) return <>{children}</>;
   if (userId === undefined || loading || profile === undefined || error) {
     if (!required) return null;
-    return <main className="flex min-h-dvh items-center justify-center bg-white px-6 py-10"><div className="w-full max-w-md text-sm text-[#52616A]" role="status">{error ? <><p>Your account details could not be checked.</p><div className="mt-4 flex flex-wrap gap-3"><button type="button" onClick={() => void refetch()} className="press-feedback min-h-11 rounded-lg bg-[#17624F] px-4 font-semibold text-white">Try again</button>{signOutButton}</div></> : <div className="flex items-center gap-3"><span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-[#D6DCE0] border-t-[#17624F]" />Checking your account…</div>}</div></main>;
+    return <main className="flex min-h-dvh items-center justify-center bg-white px-6 py-10"><div className="w-full max-w-md text-sm text-[#52616A]" role={error || timedOutStage ? "alert" : "status"}>{error || timedOutStage ? <><h1 className="text-lg font-semibold text-[#26323A]">We couldn’t open your account</h1><p className="mt-2">Your account details could not be checked. Check your connection and try again.</p><div className="mt-4 flex flex-wrap gap-3"><button type="button" onClick={retryAccountCheck} className="press-feedback min-h-11 rounded-lg bg-[#17624F] px-4 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Try again</button>{userId ? signOutButton : null}</div></> : <div className="flex items-center gap-3"><span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-[#D6DCE0] border-t-[#17624F]" />Checking your account…</div>}</div></main>;
   }
   if (!needsFamilyProfileCompletion(profile)) return <>{children}</>;
   if (required) return <main className="flex min-h-dvh items-center justify-center bg-[#FAF7EF] px-6 py-10">
