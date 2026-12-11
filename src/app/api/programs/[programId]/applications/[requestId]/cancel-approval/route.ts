@@ -3,6 +3,7 @@ import { recordFinanceAuditEvent } from "@/lib/finance/audit";
 import { sendPushNotification } from "@/lib/push/send-push";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { expireApprovalCheckout } from "@/lib/finance/opening-tuition-server";
 
 export const runtime = "nodejs";
 
@@ -42,15 +43,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       return Response.json({ error: "This application is not in an approved-awaiting-confirmation state." }, { status: 409 });
     }
 
-    const { error: updateError } = await supabase
-      .from("enrollment_requests")
-      .update({
-        status: "pending",
-        payment_bypassed: false,
-        approved_price_monthly_cents: null,
-        approved_price_annual_cents: null,
-      })
-      .eq("id", requestId);
+    const expectedQuoteId = await expireApprovalCheckout(supabase, requestId);
+    const { error: updateError } = await supabase.rpc("cancel_application_registration", {
+      p_request_id: requestId, p_actor_id: user.id, p_family: false,
+      p_expected_terms_id: enrollmentRequest.payment_terms_id, p_expected_quote_id: expectedQuoteId,
+    });
     if (updateError) {
       return Response.json({ error: updateError.message }, { status: 500 });
     }

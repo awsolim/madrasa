@@ -3,7 +3,7 @@ import type { BillingCheck } from "@/lib/finance/billing-check";
 import { PaymentReminderDialog, paymentReminderRequest } from "@/components/data/payment-reminder-dialog";
 import type { PaymentStanding } from "@/lib/finance/payment-reminder";
 import { PaymentCheckSummary } from "@/components/data/payment-check-summary";
-import { CycleAdjustmentDialog } from "@/components/data/cycle-adjustment-dialog";
+import { MonthTuitionDialog } from "@/components/data/month-tuition-dialog";
 import { StudentWithdrawalNotice } from "@/components/data/program-withdrawals";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 import { createPortal } from "react-dom";
@@ -467,7 +467,7 @@ export function FinanceDetailsDrawer({
   const archived = program.publication_status === "archived";
   const billingLocked = archived || Boolean(program.access_ends_at || program.lifecycle_operation_id) || ["paused", "cancelled", "completed", "archived"].includes(program.lifecycle_status);
   if (canViewFinances) {
-    if (!billingLocked) recordActions.push({ id: "adjust_one_payment", label: "Adjust one payment", description: "Record an e-transfer or waive one billing month." });
+    if (!billingLocked) recordActions.push({ id: "adjust_one_payment", label: "Adjust month", description: "Correct one month's tuition or record an external payment." });
     if (!billingLocked) recordActions.push({ id: "change_price", label: "Manage payment plan", description: "Change paid terms or waive future payments." });
     recordActions.push({ id: "refund_payment", label: "Refund a payment", description: "Review payment history and return a custom amount." });
     recordActions.push({ id: "payment_reminder", label: "Send payment reminder", description: "Preview reminders for confirmed unpaid invoices." });
@@ -600,7 +600,7 @@ export function FinanceDetailsDrawer({
             {recordActions.map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "adjust_one_payment") { setAdjustmentOpen(true); return; } if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
           </div> : null}
           {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
-          {adjustmentOpen ? <CycleAdjustmentDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
+          {adjustmentOpen ? <MonthTuitionDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
           {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} timeZone={timeZone} onClose={() => setReminderOpen(false)} onSent={setReminderMessage} /> : null}
         </div>
       </div>

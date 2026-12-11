@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
+import { parseOpeningTuition, type OpeningTuition } from "./opening-tuition";
 
 type SupaClient = SupabaseClient<Database>;
 type EnrollmentRequestRow = Database["public"]["Tables"]["enrollment_requests"]["Row"];
@@ -18,6 +19,9 @@ type ApprovedPaymentInput = {
   paymentBypassed?: boolean;
   paymentBypassedExternal?: boolean;
   note?: string | null;
+  openingTuition?: OpeningTuition | null;
+  decisionMode?: "approval" | "pricing" | "compatibility";
+  expectedOpeningQuoteId?: string | null;
 };
 
 function approvedPriceFor(input: ApprovedPaymentInput, paymentType: "monthly" | "annual") {
@@ -73,20 +77,12 @@ function statusFor(paymentType: string) {
 export async function createApprovedPaymentTerms(supabase: SupaClient, input: ApprovedPaymentInput) {
   const paymentType = paymentTypeFor(input);
   const isAnnualPricing = paymentType === "pay_in_full" || paymentType === "annual";
-  const legacyPaymentType: "monthly" | "annual" = isAnnualPricing ? "annual" : "monthly";
   const amountCents = paymentType === "monthly" ? approvedPriceFor(input, "monthly") : isAnnualPricing ? approvedPriceFor(input, "annual") : 0;
   const now = new Date().toISOString();
 
-  const { error: supersedeError } = await supabase
-    .from("program_payment_terms")
-    .update({ status: "superseded", updated_at: now })
-    .eq("enrollment_request_id", input.enrollmentRequest.id)
-    .not("status", "in", "(superseded,cancelled,ended)");
-  if (supersedeError) throw supersedeError;
-
-  const { data: terms, error } = await supabase
-    .from("program_payment_terms")
-    .insert({
+  const openingTuition = parseOpeningTuition(input.openingTuition);
+  if (openingTuition && (paymentType !== "monthly" || input.program.monthly_billing_anchor !== "first_of_month")) throw new Error("Opening tuition is available for calendar-month subscriptions only.");
+  const payload = {
       mosque_id: input.enrollmentRequest.mosque_id,
       program_id: input.enrollmentRequest.program_id,
       enrollment_request_id: input.enrollmentRequest.id,
@@ -106,27 +102,21 @@ export async function createApprovedPaymentTerms(supabase: SupaClient, input: Ap
       approved_by: input.actorProfileId,
       approved_at: now,
       internal_note: input.note ?? null,
+      opening_tuition: openingTuition,
+      expected_opening_quote_id: input.expectedOpeningQuoteId ?? null,
+      legacy_external: Boolean(input.paymentBypassedExternal),
       updated_at: now,
-    })
-    .select("*")
-    .single();
+    };
+  const { data, error } = await supabase.rpc("save_application_payment_terms", {
+    p_terms: payload,
+    p_mode: input.decisionMode ?? "compatibility",
+    p_expected_terms_id: input.enrollmentRequest.payment_terms_id,
+  });
+  const terms = data as unknown as ProgramPaymentTermsRow | null;
 
   if (error || !terms) {
     throw new Error(error?.message ?? "Could not create approved payment terms.");
   }
-
-  const { error: requestUpdateError } = await supabase
-    .from("enrollment_requests")
-    .update({
-      payment_terms_id: terms.id,
-      payment_type: legacyPaymentType,
-      approved_price_monthly_cents: paymentType === "waived" ? 0 : paymentType === "monthly" ? amountCents : null,
-      approved_price_annual_cents: paymentType === "waived" ? 0 : isAnnualPricing ? amountCents : null,
-      payment_bypassed: paymentType === "free" || paymentType === "waived",
-      payment_bypass_external: Boolean(input.paymentBypassedExternal),
-    })
-    .eq("id", input.enrollmentRequest.id);
-  if (requestUpdateError) throw requestUpdateError;
 
   return terms;
 }
@@ -135,20 +125,23 @@ export async function getCurrentPaymentTermsForRequest(
   supabase: SupaClient,
   enrollmentRequestId: string,
 ): Promise<ProgramPaymentTermsRow | null> {
-  const { data: enrollmentRequest } = await supabase
+  const { data: enrollmentRequest, error: requestError } = await supabase
     .from("enrollment_requests")
     .select("payment_terms_id")
     .eq("id", enrollmentRequestId)
     .maybeSingle();
+  if (requestError) throw requestError;
 
   if (enrollmentRequest?.payment_terms_id) {
-    const { data: terms } = await supabase.from("program_payment_terms").select("*").eq("id", enrollmentRequest.payment_terms_id).maybeSingle();
+    const { data: terms, error } = await supabase.from("program_payment_terms").select("*").eq("id", enrollmentRequest.payment_terms_id).maybeSingle();
+    if (error) throw error;
+    if (!terms) throw new Error("Approved payment terms are unavailable. Please try again.");
     if (terms && !["superseded", "cancelled", "ended"].includes(terms.status)) {
       return terms;
     }
   }
 
-  const { data: terms } = await supabase
+  const { data: terms, error } = await supabase
     .from("program_payment_terms")
     .select("*")
     .eq("enrollment_request_id", enrollmentRequestId)
@@ -157,6 +150,7 @@ export async function getCurrentPaymentTermsForRequest(
     .limit(1)
     .maybeSingle();
 
+  if (error) throw error;
   return terms ?? null;
 }
 

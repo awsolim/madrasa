@@ -5,6 +5,8 @@ import { sendPushNotification } from "@/lib/push/send-push";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
 
+import { expireApprovalCheckout } from "@/lib/finance/opening-tuition-server";
+
 export const runtime = "nodejs";
 
 type WaiveRequestBody = {
@@ -57,6 +59,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       return Response.json({ error: programError?.message ?? "Class not found." }, { status: 404 });
     }
 
+    const expectedOpeningQuoteId = await expireApprovalCheckout(supabase, requestId);
     await createApprovedPaymentTerms(supabase, {
       enrollmentRequest,
       program,
@@ -64,6 +67,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       paymentType: enrollmentRequest.payment_type === "annual" ? "annual" : "monthly",
       paymentBypassed: true,
       paymentBypassedExternal: external,
+      decisionMode: "pricing",
+      expectedOpeningQuoteId,
       note,
     });
 

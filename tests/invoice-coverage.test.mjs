@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { invoiceBillingCoverage } from '../src/lib/finance/invoice-coverage.ts';
+import { coverage } from './helpers/opening-tuition.mjs';
+const {invoiceBillingCoverage}=coverage;
 import { checkSubscriptionBillingMonth } from '../src/lib/finance/billing-month.ts';
 
 const start=Date.parse('2026-12-13T03:58:31Z')/1000,end=Date.parse('2027-01-01T15:00:00Z')/1000;

@@ -6,9 +6,10 @@ import ts from 'typescript';
 import {createHash} from 'node:crypto';
 import * as months from '../src/lib/finance/billing-month.ts';
 import {checkSubscriptionBilling} from '../src/lib/finance/billing-check.ts';
+import {opening} from './helpers/opening-tuition.mjs';
 const compile=path=>readFile(new URL(path,import.meta.url),'utf8').then(source=>ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const code=await compile('../src/lib/finance/cycle-adjustment-server.ts');
-const coverage={};vm.runInNewContext(await compile('../src/lib/finance/invoice-coverage.ts'),{exports:coverage});
+const coverage={};vm.runInNewContext(await compile('../src/lib/finance/invoice-coverage.ts'),{exports:coverage,require:()=>opening});
 const start=Date.parse('2026-12-01T15:00:00Z')/1000,end=Date.parse('2027-01-01T15:00:00Z')/1000;
 class TestClock extends Date { static now(){return Date.parse('2026-11-27T18:00:00Z');} }
 function harness({kind='waiver',target='invoice',processing=false,paid=false,lease=true,failProvider=false}={}){

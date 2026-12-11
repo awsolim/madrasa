@@ -8,11 +8,15 @@ import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, mo
 import { hasCompleteEnrollmentProfile } from "@/lib/profile-completion";
 import { openingCycleAdjustment } from "@/lib/finance/cycle-adjustment-server";
 import { billingMonthBounds } from "@/lib/finance/billing-month";
+import { prepareOpeningCheckout, openingTuitionLineItems, openingIntegrationIdentifier } from "@/lib/finance/opening-tuition-server";
 
 export const runtime = "nodejs";
 
 type CheckoutRequestBody = {
   enrollmentRequestId?: string;
+  openingMonth?: string;
+  openingTotalCents?: number;
+  openingAgreementKey?: string;
 };
 
 export async function POST(request: Request) {
@@ -143,10 +147,26 @@ export async function POST(request: Request) {
     if (!productId) {
       return Response.json({ error: "Stripe is not configured for this class yet." }, { status: 409 });
     }
+    const openingAdjustment = isRecurringMonthly ? await openingCycleAdjustment(supabase, program.id, enrollmentRequest.student_profile_id, enrollmentRequest.id, program.schedule_timezone || "UTC") : null;
+    if (paymentTerms.opening_tuition && openingAdjustment) throw new Error("An opening-month adjustment already exists. Ask the director to review it before checkout.");
+    const opening = isRecurringMonthly ? await prepareOpeningCheckout(supabase, paymentTerms, program, origin, stripeRequestOptions, { month: body.openingMonth, totalCents: body.openingTotalCents, agreementKey: body.openingAgreementKey }) : null;
+    const openingQuote = opening?.quote;
+    if (openingQuote && (body.openingMonth !== openingQuote.currentMonth || body.openingTotalCents !== openingQuote.totalCents)) return Response.json({ error: "Tuition changed. Review the updated amount before continuing.", code: "TUITION_CHANGED" }, { status: 409 });
+    if (opening?.existingUrl) return Response.json({ url: opening.existingUrl });
+
+    // Collect the explicit tuition items now, without adding Stripe's automatic
+    // prorated recurring item. A product-scoped discount applies only to that
+    // first invoice, never to the separately named tuition items or renewals.
+    // Unlike Checkout trial_end, this also works within 48 hours of month-end.
+    const openingCoupon = openingQuote && !openingQuote.useTrial && openingQuote.totalCents > 0 ? await stripe.coupons.create({
+      percent_off: 100, duration: "once", applies_to: { products: [openingQuote.productId] },
+      name: "Opening tuition billed separately", max_redemptions: 1,
+      metadata: { payment_terms_id: paymentTerms.id, opening_quote_id: openingQuote.id },
+    }, { ...stripeRequestOptions, idempotencyKey: `opening-coupon:${openingQuote.id}` }) : null;
 
     const dynamicPrice = await stripe.prices.create(
       {
-        product: productId,
+        product: openingQuote?.productId ?? productId,
         currency: "cad",
         unit_amount: approvedAmount,
         ...(isRecurringMonthly ? { recurring: { interval: "month" as const } } : isRecurringAnnual ? { recurring: { interval: "year" as const } } : {}),
@@ -161,7 +181,7 @@ export async function POST(request: Request) {
           billing_end_behavior: paymentTerms.billing_end_behavior,
         },
       },
-      stripeRequestOptions,
+      { ...stripeRequestOptions, ...(openingQuote ? { idempotencyKey: `opening-price:${openingQuote.id}` } : {}) },
     );
 
     const checkoutMetadata = {
@@ -177,13 +197,13 @@ export async function POST(request: Request) {
       billing_end_behavior: paymentTerms.billing_end_behavior,
       stripe_price_id: dynamicPrice.id,
     };
-    const openingAdjustment = isRecurringMonthly ? await openingCycleAdjustment(supabase, program.id, enrollmentRequest.student_profile_id, enrollmentRequest.id, program.schedule_timezone || "UTC") : null;
     if (openingAdjustment && billingMonthBounds(openingAdjustment.month, program.schedule_timezone || "UTC").end - Date.now() / 1000 < 31 * 60) throw new Error("This month's exception is closing. Ask the director to review registration next month.");
     if (openingAdjustment) Object.assign(checkoutMetadata, { cycle_adjustment_id: openingAdjustment.id });
-    const monthlyPlan = isRecurringMonthly
+    const monthlyPlan = isRecurringMonthly && !openingQuote
       ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: program.monthly_billing_anchor === "first_of_month" ? "first_of_month" : paymentTerms.monthly_billing_anchor, schedule_timezone: program.schedule_timezone, openingWaiver: Boolean(openingAdjustment) })
       : null;
     Object.assign(checkoutMetadata, monthlyOpeningMetadata(monthlyPlan, approvedAmount));
+    if (openingQuote) Object.assign(checkoutMetadata, { opening_tuition: openingQuote.metadata, opening_quote_id: openingQuote.id, first_charge_at: new Date(openingQuote.renewalAt * 1000).toISOString() });
     if (monthlyPlan?.waiveOpeningPeriod) {
       Object.assign(checkoutMetadata, {
         opening_period_waived: "true",
@@ -196,6 +216,13 @@ export async function POST(request: Request) {
     const session = await stripe.checkout.sessions.create(
       {
         mode: isRecurring ? "subscription" : "payment",
+        ...(openingQuote ? {
+          expires_at: openingQuote.expiresAt,
+          integration_identifier: openingIntegrationIdentifier(openingQuote),
+          payment_method_collection: "always" as const,
+          ...(openingCoupon ? { discounts: [{ coupon: openingCoupon.id }] } : {}),
+          custom_text: { submit: { message: `${new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(openingQuote.totalCents / 100)} due now. ${openingQuote.noFutureCharges ? "This is the final approved month. No further tuition payments." : `Then ${new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(approvedAmount / 100)} monthly from ${new Date(openingQuote.renewalAt * 1000).toLocaleDateString("en-CA", { timeZone: program.schedule_timezone || "UTC", month: "long", day: "numeric", year: "numeric" })}.`}` } },
+        } : {}),
         ...(openingAdjustment ? { expires_at: Math.floor(Math.min(Date.now() / 1000 + 23 * 3600, billingMonthBounds(openingAdjustment.month, program.schedule_timezone || "UTC").end)) } : {}),
         ...(monthlyPlan?.waiveOpeningPeriod ? {
           payment_method_collection: "always" as const,
@@ -204,7 +231,7 @@ export async function POST(request: Request) {
         ...(monthlyPlan?.chargeFullOpeningPeriod ? {
           custom_text: { submit: { message: "The full opening month's tuition is due today. Monthly payments then renew on the first of each month." } },
         } : {}),
-        line_items: [{ price: dynamicPrice.id, quantity: 1 }, ...monthlyOpeningLineItems(monthlyPlan, productId, approvedAmount)],
+        line_items: [{ price: dynamicPrice.id, quantity: 1 }, ...(openingQuote ? openingTuitionLineItems(openingQuote) : monthlyOpeningLineItems(monthlyPlan, productId, approvedAmount))],
         customer_email: profile?.email ?? user.email ?? undefined,
         client_reference_id: enrollmentRequest.id,
         success_url: `${origin}${returnPath}?result=success&session_id={CHECKOUT_SESSION_ID}`,
@@ -212,14 +239,23 @@ export async function POST(request: Request) {
         ...(isRecurring ? { subscription_data: {
           metadata: checkoutMetadata,
           ...monthlyCheckoutTiming(monthlyPlan),
+          ...(openingQuote ? openingQuote.useTrial ? { trial_end: openingQuote.renewalAt } : { billing_cycle_anchor: openingQuote.renewalAt, proration_behavior: openingCoupon ? "create_prorations" as const : "none" as const } : {}),
         } } : {}),
         metadata: checkoutMetadata,
       },
-      stripeRequestOptions,
+      { ...stripeRequestOptions, ...(openingQuote ? { idempotencyKey: `opening-checkout:${openingQuote.id}` } : {}) },
     );
 
-    const { error: subscriptionSaveError } = await supabase.from("program_subscriptions").upsert(
-      {
+    if (openingQuote && session.status && session.status !== "open") {
+      if (session.status === "expired") await supabase.from("program_payment_terms").update({ opening_checkout_quote: null, stripe_checkout_session_id: null }).eq("id", paymentTerms.id).eq("opening_checkout_quote->>id", openingQuote.id);
+      return Response.json({ error: session.status === "expired" ? "That checkout expired. Please try again." : "Your checkout is being confirmed. Refresh shortly." }, { status: 409 });
+    }
+    if (openingQuote && session.amount_total !== openingQuote.totalCents) {
+      await stripe.checkout.sessions.expire(session.id, {}, stripeRequestOptions);
+      await supabase.from("program_payment_terms").update({ opening_checkout_quote: null, stripe_checkout_session_id: null }).eq("id", paymentTerms.id).eq("opening_checkout_quote->>id", openingQuote.id);
+      throw new Error("Stripe's checkout total did not match the approved tuition. No payment link was opened; contact the class director.");
+    }
+    const subscriptionPayload = {
         mosque_id: enrollmentRequest.mosque_id,
         program_id: enrollmentRequest.program_id,
         student_profile_id: enrollmentRequest.student_profile_id,
@@ -249,13 +285,14 @@ export async function POST(request: Request) {
         currency: paymentTerms.currency,
         status: "checkout_started",
         updated_at: new Date().toISOString(),
-      },
-      { onConflict: "program_id,student_profile_id" },
-    );
+      };
+    const { error: subscriptionSaveError } = openingQuote
+      ? await supabase.rpc("record_opening_checkout", { p_terms_id: paymentTerms.id, p_quote_id: openingQuote.id, p_session_id: session.id, p_price_id: dynamicPrice.id, p_subscription: subscriptionPayload })
+      : await supabase.from("program_subscriptions").upsert(subscriptionPayload, { onConflict: "program_id,student_profile_id" });
 
     try {
       if (subscriptionSaveError) throw subscriptionSaveError;
-      await markPaymentTermsCheckoutStarted(supabase, {
+      if (!openingQuote) await markPaymentTermsCheckoutStarted(supabase, {
         paymentTermsId: paymentTerms.id,
         stripeCheckoutSessionId: session.id,
         stripePriceId: dynamicPrice.id,
@@ -270,6 +307,7 @@ export async function POST(request: Request) {
       }
     } catch (error) {
       await stripe.checkout.sessions.expire(session.id, {}, stripeRequestOptions);
+      if (openingQuote) await supabase.from("program_payment_terms").update({ opening_checkout_quote: null, stripe_checkout_session_id: null }).eq("id", paymentTerms.id).eq("opening_checkout_quote->>id", openingQuote.id);
       throw error;
     }
 
@@ -280,6 +318,7 @@ export async function POST(request: Request) {
     const databaseError = error && typeof error === "object" ? error as { message?: unknown; code?: unknown } : null;
     const message = typeof databaseError?.message === "string" ? databaseError.message : "Could not start checkout.";
     const code = typeof databaseError?.code === "string" ? databaseError.code : null;
+    if (code === "TUITION_CHANGED") return Response.json({ error: message, code }, { status: 409 });
     await logServerError(createSupabaseServiceClient(), {
       source: "stripe.checkout",
       message,

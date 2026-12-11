@@ -4,26 +4,30 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as enrollmentNotice from '../src/lib/finance/enrollment-notification.ts';
+import {serverOpening} from './helpers/opening-tuition.mjs';
 
 const code=ts.transpileModule(await readFile(new URL('../src/app/api/stripe/webhook/route.ts',import.meta.url),'utf8'),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 }).outputText;
 
-function webhook({type='checkout.session.completed',paymentStatus='paid',signature=true,invalidSignature=false,approved=true,notifications=false,amountTotal=10000,trialEnd=null,setup=false}={}) {
+function webhook({type='checkout.session.completed',paymentStatus='paid',signature=true,invalidSignature=false,approved=true,notifications=false,amountTotal=10000,trialEnd=null,setup=false,terms=null}={}) {
   const completed=[];const logs=[];const emails=[];const pushes=[];const methodUpdates=[];
   const session={id:'cs_synthetic',payment_status:paymentStatus,subscription:'sub_synthetic',customer:'cus_synthetic',amount_total:10000,currency:'cad',metadata:{enrollment_request_id:'request',mosque_id:'mosque',program_id:'program',student_profile_id:'child',parent_profile_id:'parent'}};
   session.amount_total=amountTotal;
   if(setup){session.mode='setup';session.metadata.purpose='subscription_payment_method_update';}
   const event={id:'evt_synthetic',type,data:{object:session}};
-  const db={from:table=>({select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='enrollment_requests'?{status:approved?'approved':'pending',program_track_id:null}:table==='programs'?{title:'Quran class',mosque_id:'mosque',schedule_timezone:'America/Resolute'}:table==='mosques'?{slug:'demo'}:table==='profiles'?{full_name:'Student Name'}:null,error:null};}})};
+  const updates=[];
+  if(terms){session.metadata.payment_terms_id=terms.id;if(terms.opening_tuition){terms={...terms,stripe_checkout_session_id:session.id,opening_checkout_quote:{id:'operation',totalCents:amountTotal,metadata:'synthetic-opening'}};Object.assign(session.metadata,{opening_quote_id:'operation',opening_tuition:'synthetic-opening'});}}
+  const db={from:table=>({select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='enrollment_requests'?{status:approved?'approved':'pending',program_track_id:null}:table==='program_payment_terms'?terms:table==='programs'?{title:'Quran class',mosque_id:'mosque',schedule_timezone:'America/Resolute'}:table==='mosques'?{slug:'demo'}:table==='profiles'?{full_name:'Student Name'}:null,error:null};}})};
   const exports={};
   vm.runInNewContext(code,{exports,Response,Error,require:name=>{
     if(name==='stripe')return {default:class Stripe{}};
-    if(name.endsWith('/stripe/server')) return {getStripeWebhookSecret:()=> 'synthetic-secret',shouldUseStripeConnect:()=>false,getStripe:()=>({webhooks:{constructEvent:()=>{if(invalidSignature)throw Error('Invalid signature');return event;}},subscriptions:{retrieve:async()=>({id:'sub_synthetic',status:trialEnd?'trialing':'active',trial_end:trialEnd,customer:'cus_synthetic',items:{data:[{price:{id:'price_synthetic',unit_amount:10000},current_period_start:1795000000,current_period_end:1797600000}]},cancel_at_period_end:false})}})};
+    if(name.endsWith('/stripe/server')) return {getStripeWebhookSecret:()=> 'synthetic-secret',shouldUseStripeConnect:()=>false,getStripe:()=>({webhooks:{constructEvent:()=>{if(invalidSignature)throw Error('Invalid signature');return event;}},subscriptions:{update:async(id,params,options)=>{updates.push({id,params,options});return{cancel_at_period_end:true}},retrieve:async()=>({id:'sub_synthetic',status:trialEnd?'trialing':'active',trial_end:trialEnd,customer:'cus_synthetic',items:{data:[{price:{id:'price_synthetic',unit_amount:10000},current_period_start:1795000000,current_period_end:1797600000}]},cancel_at_period_end:false})}})};
     if(name.endsWith('/finance/finalize-paid-enrollment'))return {finalizePaidEnrollment:async(_db,payload)=>{completed.push(payload);return {subscriptionId:'local-subscription',enrollmentId:'enrollment',trackIds:[]};}};
     if(name.endsWith('/supabase/service'))return {createSupabaseServiceClient:()=>db};
     if(name.endsWith('/monitoring/log-error'))return {logServerError:async(_db,value)=>logs.push(value)};
     if(name.endsWith('/stripe/billing-anchor'))return {};
+    if(name.endsWith('/finance/opening-tuition-server'))return serverOpening();
     if(name.endsWith('/finance/audit'))return {recordFinanceAuditEvent:async()=>{}};
     if(name.endsWith('/finance/cycle-adjustment-server'))return {completeOpeningCycleAdjustment:async()=>{},reconcileCycleInvoice:async()=>null};
     if(name.endsWith('/finance/refundable-charge'))return {};
@@ -38,8 +42,14 @@ function webhook({type='checkout.session.completed',paymentStatus='paid',signatu
     throw Error('Unexpected dependency '+name);
   }});
   const headers={...(!notifications?{'x-madrasa-reconciliation':'true'}:{}),...(signature?{'stripe-signature':'synthetic'}:{})};
-  return {completed,logs,emails,pushes,methodUpdates,run:()=>exports.POST(new Request('https://demo.madrasa.ca/api/stripe/webhook',{method:'POST',headers,body:'signed-event'}))};
+  return {completed,logs,emails,pushes,methodUpdates,updates,run:()=>exports.POST(new Request('https://demo.madrasa.ca/api/stripe/webhook',{method:'POST',headers,body:'signed-event'}))};
 }
+test('a final-month catch-up enrollment cancels before the next renewal instead of charging an extra month',async()=>{
+ const end=Date.parse('2027-01-01T15:00:00Z')/1000;
+ const h=webhook({trialEnd:end,terms:{id:'terms',payment_type:'monthly',billing_end_behavior:'fixed_month_count',billing_months:1,monthly_billing_timezone:'America/Resolute',opening_tuition:{month:'2026-12',amountCents:10000,settlement:'due'}}});
+ assert.equal((await h.run()).status,200);assert.equal(h.updates.length,1);assert.equal(h.updates[0].params.cancel_at,end);assert.equal(h.completed.length,1);
+ assert.equal(h.updates[0].options.idempotencyKey,'opening-final-month:terms:sub_synthetic');
+});
 test('setup-only recovery completion cannot create another enrollment or subscription',async()=>{
   const h=webhook({setup:true});assert.equal((await h.run()).status,200);assert.equal(h.completed.length,0);assert.deepEqual(h.methodUpdates,['cs_synthetic']);
 });

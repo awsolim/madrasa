@@ -321,6 +321,8 @@ export type Database = {
       };
       program_payment_terms: {
         Row: {
+          opening_tuition: Json | null;
+          opening_checkout_quote: Json | null;
           id: string;
           mosque_id: string;
           program_id: string;
@@ -808,6 +810,13 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      save_application_payment_terms: { Args: { p_terms: Json; p_mode: string; p_expected_terms_id: string | null }; Returns: Json };
+      begin_month_tuition_change: { Args: { p_program_id: string; p_student_id: string; p_actor_id: string; p_change: Json; p_reason: string }; Returns: Json };
+      claim_month_tuition_change: { Args: { p_id: string }; Returns: boolean };
+      set_registration_month_tuition: { Args: { p_request_id: string; p_actor_id: string; p_terms_id: string; p_quote_id: string | null; p_opening: Json }; Returns: boolean };
+      cancel_application_registration: { Args: { p_request_id: string; p_actor_id: string; p_family: boolean; p_expected_terms_id: string | null; p_expected_quote_id: string | null; p_reason?: string | null }; Returns: boolean };
+      claim_opening_checkout: { Args: { p_terms_id: string; p_previous_quote_id: string | null; p_quote: Json; p_replace_existing?: boolean }; Returns: Json };
+      record_opening_checkout: { Args: { p_terms_id: string; p_quote_id: string; p_session_id: string; p_price_id: string; p_subscription: Json }; Returns: boolean };
       get_admin_notification_counts: { Args: { p_slug: string }; Returns: Json };
       mark_admin_notifications_read: { Args: { p_slug: string }; Returns: number };
       get_admin_notification_feed: { Args: { p_slug: string; p_filter?: string; p_before?: string; p_before_key?: string; p_limit?: number }; Returns: Json };

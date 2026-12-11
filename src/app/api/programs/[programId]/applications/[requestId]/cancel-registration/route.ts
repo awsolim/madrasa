@@ -1,6 +1,7 @@
 import { recordFinanceAuditEvent } from "@/lib/finance/audit";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { expireApprovalCheckout } from "@/lib/finance/opening-tuition-server";
 
 export const runtime = "nodejs";
 
@@ -51,15 +52,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       return Response.json({ error: "This registration has already been completed and can no longer be cancelled here." }, { status: 409 });
     }
 
-    const now = new Date().toISOString();
-    await supabase
-      .from("enrollment_requests")
-      .update({
-        status: "cancelled",
-        decision_note: reason ? `Cancelled by family: ${reason}` : "Cancelled by family.",
-        student_dismissed_at: now,
-      })
-      .eq("id", requestId);
+    const expectedQuoteId = await expireApprovalCheckout(supabase, requestId);
+    const { error: cancelError } = await supabase.rpc("cancel_application_registration", {
+      p_request_id: requestId, p_actor_id: user.id, p_family: true,
+      p_expected_terms_id: enrollmentRequest.payment_terms_id, p_expected_quote_id: expectedQuoteId,
+      p_reason: reason ? `Cancelled by family: ${reason}` : "Cancelled by family.",
+    });
+    if (cancelError) throw cancelError;
 
     const { data: student } = await supabase.from("profiles").select("full_name, email").eq("id", enrollmentRequest.student_profile_id).maybeSingle();
     await recordFinanceAuditEvent(supabase, {

@@ -6,25 +6,26 @@ import ts from 'typescript';
 import { monthlyCheckoutPlan, monthlyCheckoutTiming, monthlyOpeningLineItems, monthlyOpeningMetadata } from '../src/lib/stripe/billing-anchor.ts';
 import { profileCompletion } from './helpers/profile-completion.mjs';
 import * as billingMonth from '../src/lib/finance/billing-month.ts';
+import {serverOpening,opening} from './helpers/opening-tuition.mjs';
 
 const code = ts.transpileModule(await readFile(new URL('../src/app/api/stripe/checkout/route.ts',import.meta.url),'utf8'),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
 }).outputText;
 
 function checkout(options={}) {
-  const calls={prices:[],sessions:[],expired:[],saved:[],terms:[],logs:[]};
+  const calls={prices:[],sessions:[],expired:[],saved:[],terms:[],logs:[],idempotency:[],rpc:[],coupons:[]};
   const application={id:'request',program_id:'program',mosque_id:'mosque',student_profile_id:'child',parent_profile_id:'parent',status:'approved',admission_completed_at:null,...options.application};
   const program={id:'program',mosque_id:'mosque',stripe_product_id:'prod_synthetic',publication_status:'published',lifecycle_status:'active',schedule_timezone:'UTC',...options.program};
   const terms={id:'terms',status:'payment_required',payment_type:'monthly',amount_cents:10000,currency:'cad',monthly_billing_anchor:'signup_date',...options.terms};
-  const db={auth:{getUser:async()=>({data:{user:options.user===null?null:{id:options.user??'parent',email:'parent@example.test'}},error:null})},from:table=>{
-    const query={select(){return this;},eq(){return this;},
+  const db={rpc:async(name,args)=>{calls.rpc.push({name,args});return{error:options.saveError??null,data:true}},auth:{getUser:async()=>({data:{user:options.user===null?null:{id:options.user??'parent',email:'parent@example.test'}},error:null})},from:table=>{
+    const query={select(){return this;},eq(){return this;},update(){return this},then(resolve){return Promise.resolve({error:null}).then(resolve)},
       async maybeSingle(){return {data:table==='enrollment_requests'?application:table==='parent_child_links'?(options.unlinked?null:{id:'family-link'}):table==='programs'?program:table==='mosques'?{slug:'demo',stripe_account_id:null}:table==='profiles'?{email:'parent@example.test',full_name:'Parent Name',account_type:'parent',phone_number:'+17805551234',gender:'male',date_of_birth:'1980-01-01',...options.profile}:options.existing??null,error:table==='profiles'?options.profileError??null:table==='parent_child_links'?options.familyError??null:table==='program_subscriptions'?options.subscriptionError??null:null};},
       async single(){return {data:options.closedDuringCheckout?{...program,lifecycle_status:'paused',access_ends_at:'2026-11-27T00:00:00Z'}:program,error:null};},
       async upsert(value){calls.saved.push(value);return {error:options.saveError??null};},
     };return query;}};
   const exports={};
   vm.runInNewContext(code,{exports,Response,Error,require:name=>{
-    if(name.endsWith('/stripe/server')) return {getStripe:()=>({prices:{create:async value=>{calls.prices.push(value);return {id:'price_synthetic'};}},checkout:{sessions:{create:async value=>{calls.sessions.push(value);return {id:'cs_synthetic',url:'https://checkout.stripe.com/synthetic'};},expire:async id=>{calls.expired.push(id);}}}}),shouldUseStripeConnect:()=>false};
+    if(name.endsWith('/stripe/server')) return {getStripe:()=>({coupons:{create:async(value,requestOptions)=>{calls.coupons.push(value);calls.idempotency.push(requestOptions);return{id:'coupon_opening'}}},prices:{create:async(value,requestOptions)=>{calls.prices.push(value);calls.idempotency.push(requestOptions);return {id:'price_synthetic'};}},checkout:{sessions:{create:async(value,requestOptions)=>{calls.sessions.push(value);calls.idempotency.push(requestOptions);return {id:'cs_synthetic',url:'https://checkout.stripe.com/synthetic',amount_total:options.stripeTotal??options.openingQuote?.totalCents??10000};},expire:async id=>{calls.expired.push(id);}}}}),shouldUseStripeConnect:()=>false};
     if(name.endsWith('/stripe/checkout-url')) return {getCheckoutOrigin:()=> 'https://demo.madrasa.ca',getRegistrationConfirmationPath:()=>'/registration/request'};
     if(name.endsWith('/finance/payment-terms')) return {ensurePaymentTermsForRequest:async()=>terms,markPaymentTermsCheckoutStarted:async(_db,value)=>{calls.terms.push(value);if(options.termsError)throw options.termsError;}};
     if(name.endsWith('/programs/status')) return {toProgramStatusFields:p=>({publicationStatus:p.publication_status,lifecycleStatus:p.lifecycle_status})};
@@ -34,10 +35,57 @@ function checkout(options={}) {
     if(name.endsWith('/profile-completion'))return profileCompletion;
     if(name.endsWith('/finance/billing-month'))return billingMonth;
     if(name.endsWith('/finance/cycle-adjustment-server'))return {openingCycleAdjustment:async()=>options.openingAdjustment??null};
+    if(name.endsWith('/finance/opening-tuition-server'))return{...serverOpening(),prepareOpeningCheckout:async()=>options.openingQuote?{quote:options.openingQuote,existingUrl:options.existingUrl??null}:null};
     throw Error('Unexpected dependency '+name);
   }});
-  return {calls,run:()=>exports.POST(new Request('https://demo.madrasa.ca/api/stripe/checkout',{method:'POST',headers:options.guest?{}:{authorization:'Bearer synthetic','content-type':'application/json'},body:JSON.stringify({enrollmentRequestId:'request'})}))};
+  return {calls,run:()=>exports.POST(new Request('https://demo.madrasa.ca/api/stripe/checkout',{method:'POST',headers:options.guest?{}:{authorization:'Bearer synthetic','content-type':'application/json'},body:JSON.stringify({enrollmentRequestId:'request',openingMonth:options.openingQuote?.currentMonth,openingTotalCents:options.previewTotal??options.openingQuote?.totalCents})}))};
 }
+
+function openingQuote(settlement='due',month='2027-01') {
+ const policy={month:'2026-12',amountCents:7500,settlement};
+ return{...opening.openingTuitionPlan(policy,10000,'UTC',new Date(`${month}-10T18:00:00Z`)),id:'operation',productId:'prod',title:'Quran',renewalAt:Date.parse('2027-02-01T09:00:00Z')/1000,metadata:opening.openingTuitionMetadata(policy,10000,'UTC',month)};
+}
+test('existing-student checkout itemizes exact opening tuition and catch-up months beside the deferred recurring price',async()=>{
+ const h=checkout({openingQuote:openingQuote()});assert.equal((await h.run()).status,200);
+ const session=h.calls.sessions[0];assert.equal(session.line_items.length,3);
+ assert.deepEqual(Array.from(session.line_items.slice(1),l=>l.price_data.unit_amount),[7500,10000]);
+ assert.equal(session.subscription_data.billing_cycle_anchor,Date.parse('2027-02-01T09:00:00Z')/1000);
+ assert.equal(session.subscription_data.trial_end,undefined);
+ assert.equal(session.subscription_data.proration_behavior,'create_prorations');
+ assert.equal(h.calls.coupons[0].duration,'once');assert.equal(h.calls.coupons[0].percent_off,100);
+ assert.deepEqual(Array.from(h.calls.coupons[0].applies_to.products),['prod']);
+ assert.equal(session.discounts[0].coupon,'coupon_opening');
+ assert.match(session.custom_text.submit.message,/175\.00 due now/);
+ assert.equal(h.calls.rpc[0].name,'record_opening_checkout');assert.equal(h.calls.saved.length,0);
+ assert.deepEqual(h.calls.idempotency.map(o=>o.idempotencyKey),['opening-coupon:operation','opening-price:operation','opening-checkout:operation']);
+});
+test('an externally paid first month is not charged again, but subsequent months are charged',async()=>{
+ const h=checkout({openingQuote:openingQuote('external')});assert.equal((await h.run()).status,200);
+ assert.equal(h.calls.sessions[0].line_items.length,2);assert.equal(h.calls.sessions[0].line_items[1].price_data.unit_amount,10000);
+ const first=checkout({openingQuote:openingQuote('waiver','2026-12')});assert.equal((await first.run()).status,200);
+ assert.equal(first.calls.sessions[0].line_items.length,1);assert.equal(first.calls.sessions[0].payment_method_collection,'always');
+ assert.equal(first.calls.sessions[0].subscription_data.proration_behavior,'none');assert.equal(first.calls.coupons.length,0);
+});
+test('resuming an open custom checkout does not create another Stripe session or price',async()=>{
+ const h=checkout({openingQuote:openingQuote(),existingUrl:'https://checkout.stripe.test/existing'});assert.equal((await h.run()).status,200);assert.equal(h.calls.sessions.length,0);assert.equal(h.calls.prices.length,0);
+});
+test('month-end custom checkout uses the next first directly, with no minimum-length trial',async()=>{
+ const quote={...openingQuote(),...opening.openingTuitionPlan({month:'2027-01',amountCents:10000,settlement:'due'},10000,'UTC',new Date('2027-01-31T18:00:00Z'))};
+ const h=checkout({openingQuote:quote});assert.equal((await h.run()).status,200);
+ assert.equal(h.calls.sessions[0].subscription_data.trial_end,undefined);
+ assert.equal(h.calls.sessions[0].subscription_data.billing_cycle_anchor,Date.parse('2027-02-01T09:00:00Z')/1000);
+ assert.equal(h.calls.coupons[0].applies_to.products[0],quote.productId);
+ for(const item of h.calls.sessions[0].line_items.slice(1))assert.equal(item.price_data.product,undefined,'tuition items use distinct inline products and cannot receive the recurring-product discount');
+});
+test('early-month exact tuition uses a deferred recurring item without exceeding Stripe’s first-period anchor limit',async()=>{
+ const h=checkout({openingQuote:{...openingQuote('due','2026-12'),useTrial:true}});assert.equal((await h.run()).status,200);const session=h.calls.sessions[0];assert.equal(session.subscription_data.trial_end,Date.parse('2027-02-01T09:00:00Z')/1000);assert.equal(session.subscription_data.billing_cycle_anchor,undefined);assert.equal(h.calls.coupons.length,0);assert.equal(session.line_items[1].price_data.unit_amount,7500);
+});
+test('failed atomic custom persistence expires the session before any payment link is returned',async()=>{
+ const h=checkout({openingQuote:openingQuote(),saveError:{message:'approval changed'}});assert.equal((await h.run()).status,500);assert.deepEqual(h.calls.expired,['cs_synthetic']);
+});
+test('Stripe must confirm the exact approved opening total before the customer receives a checkout link',async()=>{
+ const h=checkout({openingQuote:openingQuote(),stripeTotal:18000});const response=await h.run();assert.equal(response.status,500);assert.deepEqual(h.calls.expired,['cs_synthetic']);assert.equal(h.calls.rpc.length,0);assert.match((await response.json()).error,/did not match/);
+});
 
 for(const [kind,mode,interval] of [['monthly','subscription','month'],['annual','subscription','year'],['pay_in_full','payment',null]]) {
   test(`${kind} checkout preserves the approved price and only returns Stripe after local persistence`,async()=>{

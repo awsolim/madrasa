@@ -1,8 +1,28 @@
 import type Stripe from "stripe";
+import { readOpeningTuitionMetadata, type OpeningTuitionMonth } from "./opening-tuition";
+
+type InvoiceCoverage = { periods: Array<{ start: number; end: number }>; complete: boolean; openingAllocations?: OpeningTuitionMonth[] };
 
 /** The bridge's positive one-off line carries its exact, shorter tuition dates. */
-export function invoiceBillingCoverage(invoice: Stripe.Invoice) {
+export function invoiceBillingCoverage(invoice: Stripe.Invoice): InvoiceCoverage {
+  if (invoice.metadata?.month_tuition_change_id) {
+    const start = Number(invoice.metadata.tuition_start), end = Number(invoice.metadata.tuition_end);
+    const lines = invoice.lines.data;
+    const valid = !invoice.lines.has_more && Number.isFinite(start) && start > 0 && end > start && end-start <= 32*86400
+      && lines.length === 1 && lines[0].parent?.type === "invoice_item_details" && lines[0].period.start === start && lines[0].period.end === end && lines[0].amount === invoice.total && invoice.total > 0;
+    return valid ? { periods: [{start,end}], complete: true } : { periods: [], complete: false };
+  }
   const metadata = invoice.parent?.subscription_details?.metadata;
+  if (metadata?.opening_tuition && invoice.billing_reason === "subscription_create") {
+    const months = readOpeningTuitionMetadata(metadata.opening_tuition);
+    const due = months?.filter(month => month.settlement === "due") ?? [];
+    const lines = invoice.lines.data.filter(line => line.parent?.type === "invoice_item_details");
+    const matches = months && !invoice.lines.has_more && lines.length === due.length
+      && invoice.total === due.reduce((sum, month) => sum + month.amountCents, 0)
+      && lines.reduce((sum, line) => sum + line.amount, 0) === due.reduce((sum, month) => sum + month.amountCents, 0)
+      && [...lines.map(l => l.amount)].sort((a,b)=>a-b).every((amount,i)=>amount === [...due.map(m=>m.amountCents)].sort((a,b)=>a-b)[i]);
+    return matches ? { periods: months.map(({start,end})=>({start,end})), complete: true, openingAllocations: months } : { periods: [], complete: false };
+  }
   // The 2nd–5th opening invoice collects full tuition as a one-time item.
   // Its recurring item is deferred, so its zero trial line alone isn't payment
   // evidence. Require the matching positive charge before using tuition dates.

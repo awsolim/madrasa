@@ -73,6 +73,7 @@ export async function previewCycleAdjustments(db: DB, programId: string, student
     readCycleAdjustments(db, programId, studentId),
   ]);
   if (programResult.error || subscriptionResult.error || termsResult.error || termsResult.data.length > 50) throw new Error("Billing records could not be loaded.");
+  if (previous.some(row => row.kind === "tuition" && ["processing", "review"].includes(row.status))) throw new Error("A tuition change is being checked. Reopen Adjust month to finish it first.");
   const program = programResult.data, local = subscriptionResult.data;
   if (program.lifecycle_operation_id || program.access_ends_at || program.publication_status === "archived" || ["paused", "cancelled", "completed", "archived"].includes(program.lifecycle_status)) throw new Error("This class is not available for payment adjustments.");
   const timeZone = program.schedule_timezone || "UTC";
@@ -113,17 +114,19 @@ export async function previewCycleAdjustments(db: DB, programId: string, student
     const { data: request, error } = await db.from("enrollment_requests").select("*").eq("id", requestId).eq("program_id", programId).eq("student_profile_id", studentId).single();
     if (error) throw new Error("Application could not be verified.");
     const terms = termsResult.data.find(t => t.id === request.payment_terms_id);
-    if (request.status === "approved" && !request.admission_completed_at && terms?.payment_type === "monthly" && terms.amount_cents && terms.amount_cents > 0) {
+    if (terms?.opening_tuition) warnings.push("First-month tuition was set during approval. Undo approval to change that decision.");
+    if (request.status === "approved" && !request.admission_completed_at && terms?.payment_type === "monthly" && !terms.opening_tuition && terms.amount_cents && terms.amount_cents > 0) {
       const month = billingMonth(Date.now(), timeZone), bounds = billingMonthBounds(month, timeZone);
       choices.push(quote({ key: `opening:${request.id}:${month}`, target: "opening", month, amountCents: terms.amount_cents, currency: terms.currency || "cad", periodStart: iso(bounds.start), periodEnd: iso(bounds.end), subscriptionId: null, invoiceId: null, requestId: request.id }));
     }
   }
   const mosque = await db.from("mosques").select("stripe_account_id").eq("id", program.mosque_id).single();
   if (mosque.error) throw new Error("Class billing account unavailable.");
-  return { choices: choices.filter(choice => !previous.some(p => p.target_key === choice.key)), warnings, previous, accountId: local?.stripe_account_id ?? mosque.data.stripe_account_id, program };
+  return { choices: choices.filter(choice => !previous.some(p => p.target_key === choice.key)), warnings, previous: previous.filter(row => row.kind !== "tuition"), accountId: local?.stripe_account_id ?? mosque.data.stripe_account_id, program };
 }
 
 export async function applyCycleAdjustment(db: DB, record: CycleAdjustmentRecord) {
+  if (record.kind === "tuition" || record.target === "month") throw new Error("Reopen Adjust month to complete this tuition change.");
   const claimed = await db.rpc("claim_cycle_adjustment", { p_id: record.id });
   if (claimed.error || !claimed.data) throw new Error("This change is already processing. Wait a minute, then reopen to check its status.");
   const stripe = getStripe(), options = adjustmentOptions(record.stripe_account_id);

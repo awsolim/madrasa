@@ -5,6 +5,9 @@ import { sendPushNotification } from "@/lib/push/send-push";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
 
+import { expireApprovalCheckout } from "@/lib/finance/opening-tuition-server";
+import { parseOpeningTuition } from "@/lib/finance/opening-tuition";
+import { getCurrentPaymentTermsForRequest } from "@/lib/finance/payment-terms";
 export const runtime = "nodejs";
 
 type ChangePriceRequestBody = {
@@ -57,29 +60,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
 
     const paymentType = body.paymentType ?? (enrollmentRequest.payment_type === "annual" ? "annual" : "monthly");
     const priceCents = paymentType === "annual" ? body.priceAnnualCents : body.priceMonthlyCents;
-    if (!priceCents || priceCents < 50) {
+    if (!Number.isSafeInteger(priceCents) || !priceCents || priceCents < 50 || priceCents > 1_000_000) {
       return Response.json({ error: "Enter a valid price." }, { status: 400 });
     }
 
     const note = body.note?.trim() || null;
-    const { error: updateError } = await supabase
-      .from("enrollment_requests")
-      .update({
-        payment_type: paymentType,
-        approved_price_monthly_cents: paymentType === "monthly" ? priceCents : null,
-        approved_price_annual_cents: paymentType === "annual" ? priceCents : null,
-        decision_note: note ?? enrollmentRequest.decision_note,
-      })
-      .eq("id", requestId);
-    if (updateError) {
-      return Response.json({ error: updateError.message }, { status: 500 });
-    }
-
     const { data: programForTerms, error: programForTermsError } = await supabase.from("programs").select("*").eq("id", programId).maybeSingle();
     if (programForTermsError || !programForTerms) {
       return Response.json({ error: programForTermsError?.message ?? "Class not found." }, { status: 404 });
     }
 
+    const previousTerms = await getCurrentPaymentTermsForRequest(supabase, requestId);
+    const openingTuition = parseOpeningTuition(previousTerms?.opening_tuition);
+    if (openingTuition && paymentType !== "monthly") return Response.json({ error: "Clear the opening tuition decision before changing to an annual plan." }, { status: 409 });
+    const expectedOpeningQuoteId = await expireApprovalCheckout(supabase, requestId);
     await createApprovedPaymentTerms(supabase, {
       enrollmentRequest,
       program: programForTerms,
@@ -88,6 +82,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       priceMonthlyCents: paymentType === "monthly" ? priceCents : null,
       priceAnnualCents: paymentType === "annual" ? priceCents : null,
       paymentBypassed: false,
+      openingTuition,
+      decisionMode: "pricing",
+      expectedOpeningQuoteId,
       note,
     });
 

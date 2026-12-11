@@ -99,7 +99,7 @@ export function checkSubscriptionBillingMonth(subscription: MonthSubscription, i
   if (cursor < end) return result("review", "Check payment", "No complete payment, waiver or no-charge coverage could be verified for this month. No missing fee has been invented.");
   if (upcoming) return { ...result("current", "Payment upcoming", "This month's bill is not due yet."), nextPaymentAt: iso(upcoming) };
   if (!paidCoverage && subscription.freeUntil && subscription.freeUntil >= end) return { ...result("current", "Nothing due yet", "The selected month is covered by the recorded opening no-charge period."), nextPaymentAt: iso(subscription.freeUntil) };
-  if (!paidCoverage) return result("current", relevant.some(i => i.status === "paid" && i.settlement === "waiver") ? "Waived" : "Nothing due — bill adjusted", "The selected month's bill was adjusted or voided; it is not recorded as a cash payment.");
+  if (!paidCoverage) return result("current", relevant.some(i => i.status === "paid" && i.settlement === "external") ? "Paid externally" : relevant.some(i => i.status === "paid" && i.settlement === "waiver") ? "Waived" : "Nothing due — bill adjusted", "The selected month's bill was settled or adjusted; it is not recorded as a Stripe cash payment.");
   const annual = paidCoverage.periods.some(period => period.end - period.start > 300 * 86400);
   return { ...result("current", paidCoverage.settlement === "external" ? "Paid externally" : annual ? "Covered by annual payment" : "Paid", "The selected month's recorded billing period is settled."), settledPeriod: { start: iso(start), end: iso(Math.max(end, start + 1)), kind: "paid", interval: annual ? "year" : "month" } };
 }

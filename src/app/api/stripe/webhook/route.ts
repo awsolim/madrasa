@@ -15,6 +15,7 @@ import type { Database } from "@/lib/supabase/types";
 import { getTenantAppUrl } from "@/lib/email/resend";
 import { sendProfileNotificationEmails } from "@/lib/email/notifications";
 import { monthlyBillingEndDate } from "@/lib/stripe/billing-anchor";
+import { openingTuitionFixedEnd, verifyOpeningCheckout } from "@/lib/finance/opening-tuition-server";
 import { enrollmentPaymentLine, shouldNotifyRecurringPayment, type EnrollmentPaymentNotice } from "@/lib/finance/enrollment-notification";
 
 type ProgramPaymentTermsRow = Database["public"]["Tables"]["program_payment_terms"]["Row"];
@@ -31,7 +32,7 @@ async function ensureFixedDurationSchedule(
   if (programError) throw programError;
   if (
     !terms ||
-    program?.is_ongoing ||
+    (!terms.opening_tuition && program?.is_ongoing) ||
     terms.payment_type !== "monthly" ||
     terms.billing_end_behavior !== "fixed_month_count" ||
     !terms.billing_months ||
@@ -46,6 +47,12 @@ async function ensureFixedDurationSchedule(
 
   const stripeRequestOptions = shouldUseStripeConnect() && stripeAccountId ? { stripeAccount: stripeAccountId } : undefined;
   const stripe = getStripe();
+  const openingFixedEnd = openingTuitionFixedEnd(terms);
+  if (openingFixedEnd && openingFixedEnd <= (subscription.trial_end ?? subscription.billing_cycle_anchor)) {
+    const ending = await stripe.subscriptions.update(subscription.id, { cancel_at: openingFixedEnd }, { ...stripeRequestOptions, idempotencyKey: `opening-final-month:${terms.id}:${subscription.id}` });
+    subscription.cancel_at_period_end = ending.cancel_at_period_end;
+    return null;
+  }
   const existingSchedule = typeof subscription.schedule === "string" ? subscription.schedule : subscription.schedule?.id ?? null;
   const schedule = existingSchedule
     ? await stripe.subscriptionSchedules.retrieve(existingSchedule, undefined, stripeRequestOptions)
@@ -64,9 +71,9 @@ async function ensureFixedDurationSchedule(
   // item's deferred recurring start when rebuilding the schedule.
   const hasOpeningPeriod = terms.monthly_billing_anchor === "first_of_month"
     && subscription.billing_cycle_anchor > subscription.start_date + 60;
-  const alignedEndDate = hasOpeningPeriod
+  const alignedEndDate = openingFixedEnd ?? (hasOpeningPeriod
     ? monthlyBillingEndDate(subscription.billing_cycle_anchor, terms.billing_months - 1, terms.monthly_billing_timezone)
-    : null;
+    : null);
 
   const updatedSchedule = await stripe.subscriptionSchedules.update(
     schedule.id,
@@ -210,6 +217,7 @@ async function upsertPaidEnrollmentFromSession(
     ? await supabase.from("program_payment_terms").select("*").eq("id", paymentTermsId).maybeSingle()
     : { data: null, error: null };
   if (paymentTermsError) throw paymentTermsError;
+  verifyOpeningCheckout(paymentTerms, session);
   const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id ?? null;
   // "annual" payment_type is ambiguous on its own — it can be a one-time pay_in_full charge
   // (fixed-duration program) or a genuine recurring yearly subscription (ongoing program).
@@ -306,6 +314,7 @@ async function upsertPaidEnrollmentFromSession(
         amountPaidCents: session.amount_total,
         currency: session.currency ?? paymentTerms?.currency ?? "cad",
         firstPaymentAt: subscription?.trial_end ? stripeTimestampToIso(subscription.trial_end)
+          : metadata.opening_tuition ? metadata.first_charge_at
           : metadata.opening_period_waived === "true" ? metadata.first_charge_at : null,
         firstPaymentCents: paymentTerms?.amount_cents ?? subscription?.items.data[0]?.price.unit_amount,
       },
@@ -428,7 +437,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
     const { error: termsUpdateError } = await supabase
       .from("program_payment_terms")
       .update({
-        status: "active",
+        status: invoice.metadata?.month_tuition_change_id && stripeSubscription.status === "past_due" ? "past_due" : "active",
         stripe_invoice_id: invoice.id,
         current_period_start: subscriptionPeriod.start,
         current_period_end: subscriptionPeriod.end,
@@ -489,7 +498,7 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotif
     studentProfileId: subscriptionRow.student_profile_id,
     actorProfileId: null,
     eventType: "payment_failed",
-    summary: `Payment failed for ${studentLabel}. The student remains enrolled; billing will show as past due.`,
+    summary: invoice.metadata?.month_tuition_change_id ? `Tuition adjustment payment failed for ${studentLabel}. The recurring subscription was not changed.` : `Payment failed for ${studentLabel}. The student remains enrolled; billing will show as past due.`,
     metadata: { stripeSubscriptionId: subscriptionId, stripeInvoiceId: invoice.id },
   });
 
@@ -503,7 +512,7 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotif
     includeAdmins: true,
   });
 
-  if (subscriptionRow.payment_terms_id) {
+  if (subscriptionRow.payment_terms_id && !invoice.metadata?.month_tuition_change_id) {
     const { error: termsUpdateError } = await supabase
       .from("program_payment_terms")
       .update({ status: "past_due", updated_at: new Date().toISOString() })

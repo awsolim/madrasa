@@ -1,6 +1,7 @@
 
 
 "use client";
+import { openingTuitionPlan, parseOpeningTuition, openingTuitionAgreement, type OpeningTuition } from "@/lib/finance/opening-tuition";
 import { AdminNotifications } from "@/components/data/admin-notifications";
 import { filterAdminMembers, memberClasses, type MemberRoleFilter, type MemberActivityFilter } from "@/lib/admin-member-directory";
 
@@ -1559,6 +1560,8 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
   const [mosque, setMosque] = useState<Mosque | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [request, setRequest] = useState<EnrollmentRequest | null>(null);
+  const [openingTuition, setOpeningTuition] = useState<OpeningTuition | null>(null);
+  const [openingTerms, setOpeningTerms] = useState<{ amount_cents: number | null; billing_months: number | null; monthly_billing_timezone: string | null } | null>(null);
   const [track, setTrack] = useState<ProgramTrack | null>(null);
   const [student, setStudent] = useState<Pick<Profile, "id" | "full_name" | "email"> | null>(null);
   const [parent, setParent] = useState<Pick<Profile, "id" | "full_name" | "email"> | null>(null);
@@ -1614,6 +1617,12 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
       return;
     }
 
+    if (snapshot.request.payment_terms_id) {
+      const terms = await supabase.from("program_payment_terms").select("opening_tuition,amount_cents,billing_months,monthly_billing_timezone").eq("id", snapshot.request.payment_terms_id).maybeSingle();
+      if (terms.error || !terms.data) { setError("Payment terms could not be loaded. Please refresh registration."); setLoading(false); return; }
+      try { setOpeningTuition(parseOpeningTuition(terms.data.opening_tuition)); setOpeningTerms(terms.data); }
+      catch { setError("Payment terms need the director’s review."); setLoading(false); return; }
+    } else { setOpeningTuition(null); setOpeningTerms(null); }
     setMosque(snapshot.mosque);
     setProgram(snapshot.program);
     setRequest(snapshot.request);
@@ -1690,10 +1699,16 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
       const response = await fetch("/api/stripe/checkout", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ enrollmentRequestId: requestId }),
+        body: JSON.stringify({ enrollmentRequestId: requestId, openingMonth: openingPlan?.currentMonth, openingTotalCents: openingPlan?.totalCents, openingAgreementKey: openingTuition && request?.payment_terms_id ? openingTuitionAgreement(openingTuition, openingTerms?.amount_cents ?? listedPriceCents!, openingTerms?.monthly_billing_timezone || program!.schedule_timezone || "UTC", openingTerms?.billing_months, request.payment_terms_id) : undefined }),
         signal: AbortSignal.timeout(25000),
       });
       const result = (await response.json().catch(() => ({}))) as { url?: string; error?: string; code?: string };
+      if (result.code === "TUITION_CHANGED") {
+        await loadRegistration();
+        setAgreed(false);
+        setActionError("Tuition changed. Review the updated amount before continuing.");
+        return;
+      }
       if(result.code === "PROFILE_INCOMPLETE") {
         router.push(completeProfileHref(slug,`/m/${slug}/registration/${requestId}`));
         return;
@@ -1702,7 +1717,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
         setActionError(result.error ?? "Could not start checkout.");
         return;
       }
-      window.location.href = result.url;
+      window.location.assign(result.url);
     } catch {
       setActionError("Could not start checkout. Check your connection and try again.");
     } finally {
@@ -1770,7 +1785,13 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
       : "Dates to be announced";
   const listedPriceCents = request.payment_type === "annual" ? request.approved_price_annual_cents : request.approved_price_monthly_cents;
   const listedPrice = request.payment_bypassed ? "Waived" : listedPriceCents != null ? formatPrice(listedPriceCents) : "Payment terms not set";
-  const monthlyPlan = state === "payment_required_monthly"
+  let openingPlan: ReturnType<typeof openingTuitionPlan> | null = null;
+  let openingPlanError: string | null = null;
+  if (openingTuition && state === "payment_required_monthly") {
+    try { openingPlan = openingTuitionPlan(openingTuition, openingTerms?.amount_cents ?? listedPriceCents!, openingTerms?.monthly_billing_timezone || program.schedule_timezone || "UTC", new Date(), openingTerms?.billing_months); }
+    catch (error) { openingPlanError = error instanceof Error ? error.message : "Opening tuition needs review."; }
+  }
+  const monthlyPlan = state === "payment_required_monthly" && !openingTuition
     ? monthlyCheckoutPlan({ id: program.id, monthly_billing_anchor: program.monthly_billing_anchor, schedule_timezone: program.schedule_timezone })
     : null;
   const monthlyTimeZone = program.schedule_timezone || "America/Edmonton";
@@ -1839,7 +1860,11 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
 
             <section className="space-y-3 rounded-[24px] bg-white p-5 shadow-[0_12px_30px_rgba(38,50,58,0.08)]">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-[#6B747B]">Payment</h2>
-              {state === "completed" ? (
+              {openingPlanError ? <p role="alert" className="text-sm text-[#B42318]">{openingPlanError}</p> : openingPlan ? <div className="space-y-2 text-sm">
+                {openingPlan.months.map(month=><div key={month.month} className="flex items-center justify-between gap-4"><span>{new Date(`${month.month}-15T12:00:00Z`).toLocaleDateString("en-CA",{timeZone:"UTC",month:"long",year:"numeric"})}</span><span className="text-right font-semibold">{month.settlement==="waiver"?"Waived":month.settlement==="external"?`${formatPrice(month.amountCents)} · Paid externally`:formatPrice(month.amountCents)}</span></div>)}
+                <div className="flex items-center justify-between border-t border-[#D6DCE0] pt-2 font-semibold"><span>Due at enrollment</span><span>{formatPrice(openingPlan.totalCents)}</span></div>
+                <p className="text-[#52616A]">{openingPlan.noFutureCharges ? "Final approved month. No further tuition payments." : <>Then {formatPrice(openingTerms?.amount_cents ?? listedPriceCents)}/month from {new Date(`${openingPlan.nextMonth}-01T12:00:00Z`).toLocaleDateString("en-CA",{timeZone:"UTC",month:"long",day:"numeric",year:"numeric"})}.</>}</p>
+              </div> : state === "completed" ? (
                 <p className="text-sm leading-6 text-[#52616A]">Registration completed.</p>
               ) : state === "no_payment_required" ? (
                 <p className="text-sm leading-6 text-[#52616A]">Your registration has been approved. No payment is required.</p>
@@ -1850,7 +1875,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
               ) : (
                 <p className="text-sm leading-6 text-[#52616A]">Your registration has been approved. Start your monthly subscription to complete registration — {listedPrice}/month. {monthlyPlan?.waiveOpeningPeriod ? `No payment is due today. Tuition for the rest of ${openingMonth} is waived. Save your card to complete registration; your first monthly payment is ${firstRecurringDate}, followed by payments on the first of each month.` : monthlyPlan?.prorateOpeningPeriod ? `Today you will pay only for the remaining days of ${openingMonth}. Stripe shows the exact amount before payment. The full monthly price begins ${firstRecurringDate}.` : monthlyPlan?.firstRecurringChargeAt ? `The full monthly price for ${openingMonth} is due today. Your next payment is ${firstRecurringDate}, then on the first of each month.` : "The full monthly price is due today and renews monthly."}</p>
               )}
-              {state !== "completed" ? (
+              {state !== "completed" && !openingTuition ? (
                 <div className="rounded-[14px] bg-[#F7FAFB] p-3 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-[#6B747B]">{state === "payment_required_monthly" ? "Monthly amount" : "Amount"}</span>
@@ -1879,7 +1904,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
                 {actionError ? <p className="mt-3 text-sm font-semibold text-[#C0392B]">{actionError}</p> : null}
                 <button
                   type="button"
-                  disabled={!agreed || checkoutBusy || confirmBusy}
+                  disabled={!agreed || checkoutBusy || confirmBusy || Boolean(openingPlanError)}
                   onClick={state === "no_payment_required" ? handleConfirmFree : handleStartCheckout}
                   className="mt-4 flex min-h-12 w-full items-center justify-center rounded-full bg-[#248B72] px-4 text-sm font-semibold !text-white shadow-[0_10px_22px_rgba(36,139,114,0.24)] transition-colors hover:bg-[#17624F] disabled:cursor-not-allowed disabled:opacity-60 md:w-auto md:px-10"
                 >
@@ -5984,7 +6009,7 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
   async function reviewWaitlistedRequest(
     request: RequestWithContext,
     status: "approved" | "rejected",
-    options: { paymentType?: PaymentType; priceMonthlyCents?: number | null; priceAnnualCents?: number | null; paymentBypassed?: boolean; paymentBypassedExternal?: boolean; note?: string | null } = {},
+    options: { paymentType?: PaymentType; priceMonthlyCents?: number | null; priceAnnualCents?: number | null; paymentBypassed?: boolean; paymentBypassedExternal?: boolean; openingTuition?: import("@/lib/finance/opening-tuition").OpeningTuition | null; note?: string | null } = {},
   ) {
     if (!currentUserId || !program) {
       return;
@@ -5999,6 +6024,7 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
       priceAnnualCents: options.priceAnnualCents,
       paymentBypassed: options.paymentBypassed,
       paymentBypassedExternal: options.paymentBypassedExternal,
+      openingTuition: options.openingTuition,
       note: options.note,
     });
 

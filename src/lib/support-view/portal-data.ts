@@ -35,6 +35,7 @@ export async function loadSupportPortal(db: DB, { mosque, profile }: Context): P
     ? `student_profile_id.eq.${profile.id},parent_profile_id.eq.${profile.id}` : `student_profile_id.eq.${profile.id}`;
   tables.enrollment_requests = await rows(db.from("enrollment_requests").select("*").eq("mosque_id", mosque.id).or(ownership).in("student_profile_id", familyIds).order("requested_at", { ascending: false }).limit(1001), "applications");
   tables.withdrawal_requests = await rows(db.from("withdrawal_requests").select("*").eq("mosque_id", mosque.id).or(profile.account_type === "parent" ? `${ownership},requested_by.eq.${profile.id}` : ownership).in("student_profile_id", familyIds).limit(1001), "withdrawals");
+  tables.program_payment_terms = await rows(db.from("program_payment_terms").select("id,enrollment_request_id,opening_tuition,amount_cents,billing_months,monthly_billing_timezone,payment_type,status").eq("mosque_id",mosque.id).or(ownership).in("student_profile_id",familyIds).limit(1001),"payment terms");
   const owned = new Set([...ids(tables.enrollments, "program_id"), ...ids(tables.enrollment_requests, "program_id")]);
   tables.programs = catalog.filter(row => owned.has(String(row.id)) || row.is_active === true && row.publication_status === "published" && row.lifecycle_status !== "archived");
   const programIds = ids(tables.programs);

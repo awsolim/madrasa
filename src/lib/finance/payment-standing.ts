@@ -54,7 +54,7 @@ export async function loadPaymentStanding(db: DB, programId: string, studentId: 
     at: iso(paid.status_transitions.paid_at!), amountCents: paid.amount_paid, currency: paid.currency,
     periodStart: iso(Math.min(...coverage.periods.map(p => p.start))), periodEnd: iso(Math.max(...coverage.periods.map(p => p.end))),
   } : null;
-  return { check, invoices, stripe, options, standing: check ? { check, subscription: currentSubscription, invoices: invoiceDetails, lastPaid, adjustments: adjustments.filter(a => ["scheduled", "processing", "review"].includes(a.status)).map(a => ({ month: a.month, kind: a.kind, status: a.status })) } satisfies PaymentStanding : null };
+  return { check, invoices, stripe, options, standing: check ? { check, subscription: currentSubscription, invoices: invoiceDetails, lastPaid, adjustments: adjustments.filter(a => a.kind !== "tuition" && ["scheduled", "processing", "review"].includes(a.status)).map(a => ({ month: a.month, kind: a.kind as "waiver" | "external", status: a.status })) } satisfies PaymentStanding : null };
 }
 
 export async function previewStudentReminders(db: DB, program: { id: string; title: string; mosque_id: string; schedule_timezone: string | null }, studentId: string, month?: string, deadline = Date.now() + 25_000) {

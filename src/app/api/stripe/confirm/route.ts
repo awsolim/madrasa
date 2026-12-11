@@ -3,6 +3,7 @@ import { getStripe } from "@/lib/stripe/server";
 import { finalizePaidEnrollment } from "@/lib/finance/finalize-paid-enrollment";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { verifyOpeningCheckout } from "@/lib/finance/opening-tuition-server";
 
 export const runtime = "nodejs";
 
@@ -94,9 +95,10 @@ export async function POST(request: Request) {
     }
     const period = getSubscriptionPeriod(subscription);
     const { data: paymentTerms, error: paymentTermsError } = metadata.payment_terms_id
-      ? await supabase.from("program_payment_terms").select("id, amount_cents, billing_months, currency").eq("id", metadata.payment_terms_id).maybeSingle()
+      ? await supabase.from("program_payment_terms").select("*").eq("id", metadata.payment_terms_id).maybeSingle()
       : { data: null, error: null };
     if (paymentTermsError) throw paymentTermsError;
+    verifyOpeningCheckout(paymentTerms, session);
 
     await finalizePaidEnrollment(supabase, {
       enrollmentRequestId, mosqueId, programId, studentProfileId, parentProfileId,

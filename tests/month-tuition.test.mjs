@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {monthServer,monthTuition} from './helpers/month-tuition.mjs';
+import {opening,coverage} from './helpers/opening-tuition.mjs';
+const start=Date.parse('2026-12-01T00:00:00Z')/1000,end=Date.parse('2027-01-01T00:00:00Z')/1000;
+const base={source:'subscription',month:'2026-12',firstMonth:'2026-12',currentMonth:'2026-12',timeZone:'UTC',tuitionCents:2000,paidCents:2000,monthlyCents:10000,programTitle:'Quran',studentName:'Child',requestId:'request',termsId:'terms',subscriptionId:'sub',customerId:'cus',accountId:'acct',previousId:null,invoices:[],opening:null,needsExactAgreement:false,fingerprint:'fixture'};
+test('the teacher sets total month tuition; paid money is subtracted instead of charged twice',()=>{
+ const c=monthTuition.monthTuitionChange(base,10000);assert.equal(c.desiredCents-c.tuitionCents,8000);assert.equal(c.desiredCents-c.paidCents,8000);
+ assert.throws(()=>monthTuition.monthTuitionChange(base,1000),/refund separately/);
+ assert.throws(()=>monthTuition.monthTuitionChange(base,2025),/at least \$0.50/);
+ for(const amount of [-1,1,50.5,NaN,Infinity,1000001])assert.throws(()=>monthTuition.monthTuitionChange(base,amount));
+});
+test('reductions credit only the remaining unpaid amount and cannot refund an already paid amount',()=>{
+ const snapshot={...base,tuitionCents:10000,paidCents:2000,invoices:[{id:'invoice',status:'open',totalCents:10000,paidCents:2000,remainingCents:8000,creditedCents:0,canCredit:true}]};
+ const c=monthTuition.monthTuitionChange(snapshot,5000);assert.equal(c.credits.length,1);assert.equal(c.credits[0].amountCents,5000);assert.equal(c.desiredCents-c.paidCents,3000);
+ assert.throws(()=>monthTuition.monthTuitionChange(snapshot,0),/refund separately/);
+});
+test('pending registration can waive an earlier month without waiving later tuition',()=>{
+ const p=opening.parseOpeningTuition({month:'2026-11',amountCents:10000,settlement:'due',monthAmounts:{'2026-12':0}});
+ const plan=opening.openingTuitionPlan(p,10000,'UTC',new Date('2027-01-10T18:00:00Z'));
+ assert.equal(plan.totalCents,20000);assert.equal(plan.months[1].settlement,'waiver');assert.equal(plan.months[2].amountCents,10000);
+ assert.throws(()=>opening.parseOpeningTuition({...p,monthAmounts:{'2026-10':0}}));
+});
+
+function harness({paid=2000,total=2000,remaining=0,source='subscription',processing=false,customerBalance=0,refund=false}={}){
+ const calls=[],writes=[],records=[];
+ const invoice={id:'original',status:remaining?'open':'paid',total,amount_paid:paid,amount_remaining:remaining,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,currency:'cad',metadata:{},customer:'cus',parent:{subscription_details:{subscription:'sub'}},lines:{has_more:false,data:[{amount:total,parent:{type:'subscription_item_details'},period:{start,end}}]},status_transitions:{paid_at:paid?start+86400:null}};
+ const invoices=[invoice],notes=[];
+ const terms={id:'terms',opening_tuition:source==='registration'?{month:'2026-12',amountCents:10000,settlement:'due'}:null,amount_cents:10000,payment_type:'monthly',monthly_billing_timezone:'UTC',stripe_subscription_id:source==='registration'?null:'sub'};
+ const request={id:'request',program_id:'class',student_profile_id:'child',status:'approved',payment_terms_id:'terms',requested_at:'2026-12-01T12:00:00Z',admission_completed_at:source==='registration'?null:'2026-12-01T13:00:00Z'};
+ const local={stripe_subscription_id:source==='registration'?null:'sub',stripe_customer_id:'cus',stripe_account_id:'acct',payment_type:'monthly',amount_cents:10000,enrollment_request_id:'request',payment_terms_id:'terms'};
+ const db={rpc:async(name,args)=>{calls.push(['rpc',name,args]);if(name==='set_registration_month_tuition')terms.opening_tuition=args.p_opening;return{data:true,error:null}},from(table){
+  let update=null;return{select(){return this},eq(){return this},not(){return this},order(){return this},
+   async limit(){return{data:table==='program_cycle_adjustments'?records:table==='program_payment_terms'?[terms]:[],error:null}},
+   update(value){update=value;writes.push(value);return this},
+   async maybeSingle(){return{data:table==='program_subscriptions'?local:table==='enrollment_requests'?request:table==='program_payment_terms'?terms:null,error:null}},
+   async single(){return{data:table==='programs'?{id:'class',mosque_id:'masjid',title:'Quran',monthly_billing_anchor:'first_of_month',schedule_timezone:'UTC',lifecycle_status:'active'}:table==='profiles'?{full_name:'Child'}:table==='mosques'?{stripe_account_id:'acct'}:terms,error:null}},
+   then(resolve){return Promise.resolve({error:null,data:update}).then(resolve)},
+  }}
+ };
+ const stripe={subscriptions:{retrieve:async()=>({id:'sub',customer:'cus',start_date:start,metadata:{},items:{has_more:false,data:[{price:{currency:'cad',recurring:{interval:'month'}}}]}})},
+  customers:{retrieve:async()=>({id:'cus',balance:customerBalance})},
+  invoicePayments:{list:async({status})=>({has_more:false,data:status==='paid'?[{status:'paid',amount_paid:paid,payment:{type:'payment_intent'}}]:processing?[{payment:{payment_intent:{status:'processing'}}}]:[]})},
+  invoices:{list:async()=>({has_more:false,data:invoices}),retrieve:async id=>invoices.find(i=>i.id===id),
+   del:async id=>{calls.push(['delete',id]);invoices.splice(invoices.findIndex(i=>i.id===id),1);return{id,deleted:true}},
+   voidInvoice:async id=>{calls.push(['void',id]);const i=invoices.find(i=>i.id===id);i.status='void';return i},
+   create:async(params,options)=>{calls.push(['invoice',params,options]);const created={...invoice,id:'additional',metadata:params.metadata,status:'draft',total:0,amount_paid:0,amount_remaining:0,lines:{has_more:false,data:[]}};invoices.push(created);return created},
+   finalizeInvoice:async(id,params,options)=>{calls.push(['finalize',params,options]);const i=invoices.find(i=>i.id===id);i.status='open';i.amount_remaining=i.total;return i}},
+  invoiceItems:{create:async(params,options)=>{calls.push(['item',params,options]);const i=invoices.find(i=>i.id===params.invoice);i.total=params.amount;i.lines.data=[{amount:params.amount,metadata:params.metadata,parent:{type:'invoice_item_details'},period:params.period}];return{id:'ii'}}},
+  creditNotes:{list:async({invoice:id})=>({has_more:false,data:notes.filter(n=>n.invoice===id)}),create:async(params,options)=>{calls.push(['credit',params,options]);const i=invoices.find(i=>i.id===params.invoice);i.amount_remaining-=params.amount;i.pre_payment_credit_notes_amount+=params.amount;if(!i.amount_remaining)i.status='paid';const note={id:'cn',invoice:i.id,status:'issued',amount:params.amount,post_payment_amount:0,metadata:params.metadata};notes.push(note);return note}},
+ };
+ const server=monthServer(stripe,{expire:async()=>{calls.push(['expire']);return'quote'},refund:{charge:{amount_refunded:refund?100:0,disputed:false}}});
+ async function prepare(desiredCents){const snapshot=await server.previewMonthTuition(db,'class','child','2026-12');const change=monthTuition.monthTuitionChange(snapshot,desiredCents);return{id:'operation',kind:'tuition',target:'month',status:'processing',program_id:'class',student_profile_id:'child',actor_profile_id:'director',month:'2026-12',period_start:new Date(start*1000).toISOString(),period_end:new Date(end*1000).toISOString(),stripe_account_id:'acct',reason:'Tuition correction',tuition_change:change}}
+ return{db,stripe,server,calls,writes,invoice,invoices,terms,prepare,records};
+}
+test('a paid prorated $20 month is topped up with one manually payable $80 invoice, not another subscription',async()=>{
+ const h=harness(),op=await h.prepare(10000);await h.server.applyMonthTuitionChange(h.db,op);
+ const create=h.calls.find(c=>c[0]==='invoice');assert.equal(create[1].collection_method,'send_invoice');assert.equal(create[1].auto_advance,false);assert.equal(create[1].subscription,'sub');assert.equal(create[2].stripeAccount,'acct');
+ assert.match(create[1].description,/Child.*Quran.*December 2026/);
+ const item=h.calls.find(c=>c[0]==='item');assert.equal(item[1].amount,8000);assert.equal(item[1].discountable,false);assert.deepEqual(structuredClone(item[1].period),{start,end});assert.equal(h.writes.at(-1).status,'applied');
+ assert.equal(coverage.invoiceBillingCoverage(h.invoices[1]).complete,true);
+});
+test('an unpaid full month can be waived without refunding, charging a card or changing future tuition',async()=>{
+ const h=harness({paid:0,total:10000,remaining:10000}),op=await h.prepare(0);await h.server.applyMonthTuitionChange(h.db,op);
+ const credit=h.calls.find(c=>c[0]==='credit');assert.equal(credit[1].amount,10000);for(const field of ['credit_amount','refund_amount','out_of_band_amount'])assert.equal(credit[1][field],0);
+ assert.equal(h.invoice.amount_remaining,0);assert.equal(h.invoice.status,'paid');assert.equal(h.calls.filter(c=>c[0]==='invoice').length,0);
+});
+test('partially paid months receive only the precise unpaid reduction',async()=>{
+ const h=harness({paid:2000,total:10000,remaining:8000}),op=await h.prepare(5000);await h.server.applyMonthTuitionChange(h.db,op);assert.equal(h.invoice.amount_remaining,3000);assert.equal(h.invoice.amount_paid,2000);assert.equal(h.calls.find(c=>c[0]==='credit')[1].amount,5000);
+});
+test('an in-flight payment blocks a credit; refunded receipts block automatic tuition changes',async()=>{
+ const h=harness({paid:0,total:10000,remaining:10000,processing:true}),op=await h.prepare(0);await assert.rejects(h.server.applyMonthTuitionChange(h.db,op),/payment may be processing/);assert.equal(h.calls.some(c=>c[0]==='credit'),false);
+ await assert.rejects(harness({refund:true}).prepare(10000),/refunded or disputed/);
+});
+test('recovering a previously created invoice never creates a duplicate request, even after the API idempotency window',async()=>{
+ const h=harness(),op=await h.prepare(10000);await h.server.applyMonthTuitionChange(h.db,op);await h.server.applyMonthTuitionChange(h.db,op);assert.equal(h.calls.filter(c=>c[0]==='invoice').length,1);assert.equal(h.calls.filter(c=>c[0]==='item').length,1);
+});
+test('recovering an issued credit never credits the same balance twice',async()=>{
+ const h=harness({paid:0,total:10000,remaining:10000}),op=await h.prepare(0);await h.server.applyMonthTuitionChange(h.db,op);await h.server.applyMonthTuitionChange(h.db,op);assert.equal(h.calls.filter(c=>c[0]==='credit').length,1);
+});
+test('pending registration changes expire old checkout and preserve the recurring monthly price',async()=>{
+ const h=harness({source:'registration',paid:0,total:0}),op=await h.prepare(0);await h.server.applyMonthTuitionChange(h.db,op);assert.equal(h.terms.opening_tuition.amountCents,0);assert.equal(h.terms.opening_tuition.settlement,'waiver');assert.equal(h.terms.amount_cents,10000);assert.ok(h.calls.find(c=>c[0]==='expire'));
+});
+test('an unfinished request can be cancelled safely while a received payment cannot be undone by cancellation',async()=>{
+ const h=harness(),op=await h.prepare(10000);await h.server.applyMonthTuitionChange(h.db,op);await h.server.cancelMonthTuitionChange(h.db,op);assert.equal(h.calls.filter(c=>c[0]==='void').length,1);assert.equal(h.writes.at(-1).status,'cancelled');
+ const paid=harness(),paidOp=await paid.prepare(10000);await paid.server.applyMonthTuitionChange(paid.db,paidOp);paid.invoices[1].amount_paid=8000;paid.invoices[1].amount_remaining=0;paid.invoices[1].status='paid';
+ await assert.rejects(paid.server.cancelMonthTuitionChange(paid.db,paidOp),/payment was received/);assert.equal(paid.calls.some(c=>c[0]==='void'),false);
+});

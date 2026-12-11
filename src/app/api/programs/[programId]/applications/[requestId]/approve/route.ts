@@ -7,6 +7,10 @@ import { getTenantAppUrl } from "@/lib/email/resend";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { logServerError } from "@/lib/monitoring/log-error";
 
+import { expireApprovalCheckout, assertOpeningTuitionIntake } from "@/lib/finance/opening-tuition-server";
+import { parseOpeningTuition, openingTuitionPlan } from "@/lib/finance/opening-tuition";
+import { billingMonth } from "@/lib/finance/billing-month";
+
 export const runtime = "nodejs";
 
 type ApproveRequestBody = {
@@ -16,6 +20,7 @@ type ApproveRequestBody = {
   paymentBypassed?: boolean;
   paymentBypassedExternal?: boolean;
   note?: string | null;
+  openingTuition?: unknown;
 };
 
 export async function POST(request: Request, { params }: { params: Promise<{ programId: string; requestId: string }> }) {
@@ -65,38 +70,29 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const paymentBypassedExternal = paymentBypassed && Boolean(body.paymentBypassedExternal);
     const approvalPaymentType = body.paymentType ?? (enrollmentRequest.payment_type === "annual" ? "annual" : "monthly");
     const approvalPrice = approvalPaymentType === "annual" ? body.priceAnnualCents : body.priceMonthlyCents;
-    if (program.is_paid && !paymentBypassed && (approvalPrice ?? 0) < 50) {
+    if (program.is_paid && !paymentBypassed && (!Number.isSafeInteger(approvalPrice) || (approvalPrice ?? 0) < 50 || approvalPrice! > 1_000_000)) {
       return Response.json(
         { error: `Paid approvals need a ${approvalPaymentType === "annual" ? (program.is_ongoing ? "annual subscription" : "Pay in Full") : "monthly"} price of at least $0.50, or choose waived.` },
         { status: 400 },
       );
     }
 
-    const now = new Date().toISOString();
     const note = body.note?.trim() || null;
-    const { error: updateError } = await supabase
-      .from("enrollment_requests")
-      .update({
-        status: "approved",
-        reviewed_by: user.id,
-        reviewed_at: now,
-        review_note: note,
-        decision_note: note,
-        payment_type: approvalPaymentType,
-        approved_price_monthly_cents: paymentBypassed ? 0 : approvalPaymentType === "monthly" ? body.priceMonthlyCents ?? program.price_monthly_cents ?? null : null,
-        approved_price_annual_cents: paymentBypassed ? 0 : approvalPaymentType === "annual" ? body.priceAnnualCents ?? program.price_annual_cents ?? null : null,
-        payment_bypassed: paymentBypassed,
-        payment_bypass_external: paymentBypassedExternal,
-        // Enrollment never activates on approval alone — only after the parent/student
-        // completes Registration Confirmation (free/waived) or Stripe payment (paid).
-        admission_completed_at: null,
-        teacher_dismissed_at: null,
-      })
-      .eq("id", requestId);
-    if (updateError) {
-      return Response.json({ error: updateError.message }, { status: 500 });
+    let openingTuition: ReturnType<typeof parseOpeningTuition>;
+    try {
+      openingTuition = parseOpeningTuition(body.openingTuition);
+      if (!openingTuition && program.is_paid && !paymentBypassed && approvalPaymentType === "monthly" && program.monthly_billing_anchor === "first_of_month") {
+        openingTuition = { month: billingMonth(enrollmentRequest.requested_at || new Date(), program.schedule_timezone || "UTC"), amountCents: approvalPrice!, settlement: "due" };
+      }
+      if (openingTuition) {
+        if (!program.is_paid || paymentBypassed || approvalPaymentType !== "monthly" || program.monthly_billing_anchor !== "first_of_month") throw new Error("Opening tuition requires a calendar-month subscription.");
+        openingTuitionPlan(openingTuition, approvalPrice!, program.schedule_timezone || "UTC", new Date(), !program.is_ongoing && program.billing_end_behavior === "fixed_months" ? program.billing_duration_months ?? program.duration_months : null, false);
+      }
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : "Enter valid opening tuition." }, { status: 400 });
     }
-
+    if (openingTuition) await assertOpeningTuitionIntake(supabase, programId, enrollmentRequest.student_profile_id);
+    const expectedOpeningQuoteId = await expireApprovalCheckout(supabase, requestId);
     await createApprovedPaymentTerms(supabase, {
       enrollmentRequest,
       program,
@@ -106,6 +102,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       priceAnnualCents: paymentBypassed ? 0 : approvalPaymentType === "annual" ? body.priceAnnualCents ?? program.price_annual_cents ?? null : null,
       paymentBypassed,
       paymentBypassedExternal,
+      openingTuition,
+      decisionMode: "approval",
+      expectedOpeningQuoteId,
       note,
     });
 
@@ -124,7 +123,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       actorProfileId: user.id,
       eventType: "application_approved",
       summary,
-      metadata: { enrollmentRequestId: requestId, paymentType: approvalPaymentType, paymentBypassed, paymentBypassedExternal },
+      metadata: { enrollmentRequestId: requestId, paymentType: approvalPaymentType, paymentBypassed, paymentBypassedExternal, openingTuition },
     });
 
     const { data: mosque } = await supabase.from("mosques").select("slug").eq("id", program.mosque_id).maybeSingle();

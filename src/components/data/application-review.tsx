@@ -1,6 +1,8 @@
 "use client";
+import { billingMonth } from "@/lib/finance/billing-month";
+import { openingTuitionPlan, parseOpeningTuition, type OpeningTuition } from "@/lib/finance/opening-tuition";
 import { loadCachedSession } from "@/lib/client-cache";
-import { CycleAdjustmentDialog } from "@/components/data/cycle-adjustment-dialog";
+import { MonthTuitionDialog } from "@/components/data/month-tuition-dialog";
 import { loadPrivateSnapshot, operationalSnapshotKey } from "@/lib/query-cache";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 
@@ -372,6 +374,21 @@ function ApplicationDetailsDrawer({
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [adjustmentOpen, setAdjustmentOpen] = useState(false);
   const [canAdjustPayment, setCanAdjustPayment] = useState(false);
+  const [openingDecision, setOpeningDecision] = useState<OpeningTuition | null>(null);
+  const [openingDecisionError, setOpeningDecisionError] = useState<string | null>(null);
+  const [openingDecisionVersion, setOpeningDecisionVersion] = useState(0);
+  useEffect(() => {
+    if (!canDecide || !row.request.payment_terms_id) return;
+    let active = true;
+    void loadCachedSession().then(async session => {
+      if (!session) throw new Error("Please sign in again.");
+      const response = await fetch(`/api/programs/${program.id}/applications/${row.request.id}/payment-terms`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      if (active) { setOpeningDecision(parseOpeningTuition(body.openingTuition)); setOpeningDecisionError(null); }
+    }).catch(() => { if (active) setOpeningDecisionError("Payment terms unavailable. Reopen to retry."); });
+    return () => { active = false; };
+  }, [canDecide, program.id, row.request.id, row.request.payment_terms_id, openingDecisionVersion]);
   useEffect(() => {
     let active = true;
     void loadCachedSession().then(async session => {
@@ -536,6 +553,11 @@ function ApplicationDetailsDrawer({
                   <span className="text-[#6B747B]">Listed price</span>
                   <span className="font-semibold">{applicationListedPrice(row, program)}</span>
                 </div>
+                {openingDecision ? <div className="flex items-start justify-between gap-4">
+                  <span className="shrink-0 text-[#6B747B]">First month</span>
+                  <span className="text-right font-semibold">{new Date(`${openingDecision.month}-15T12:00:00Z`).toLocaleDateString("en-CA", { timeZone: "UTC", month: "short", year: "numeric" })} · {new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(openingDecision.amountCents / 100)} · {openingDecision.settlement === "due" ? "Due at enrollment" : openingDecision.settlement === "external" ? "Paid externally" : "Waived"}</span>
+                </div> : null}
+                {openingDecisionError ? <p role="alert" className="text-sm text-[#B42318]">{openingDecisionError}</p> : null}
                 <div className="flex items-start justify-between gap-4">
                   <span className="shrink-0 text-[#6B747B]">Submitted</span>
                   <span className="min-w-0 text-right font-semibold">{formatFinanceDate(row.request.requested_at)}</span>
@@ -581,7 +603,7 @@ function ApplicationDetailsDrawer({
               )}
             </section>
           </div> : <div className="divide-y divide-[#E7ECEF]">
-            {canAdjustPayment && status === "approved_confirmation_required" && row.request.payment_type === "monthly" && !row.request.payment_bypassed ? <button type="button" onClick={() => setAdjustmentOpen(true)} className="press-feedback flex min-h-14 w-full items-center justify-between rounded-md px-2 text-left text-sm font-semibold focus-visible:outline-2"><span>Waive opening month only</span><span aria-hidden>›</span></button> : null}
+            {canAdjustPayment && status === "approved_confirmation_required" && row.request.payment_type === "monthly" && !row.request.payment_bypassed ? <button type="button" onClick={() => setAdjustmentOpen(true)} className="press-feedback flex min-h-14 w-full items-center justify-between rounded-md px-2 text-left text-sm font-semibold focus-visible:outline-2"><span>Adjust month</span><span aria-hidden>›</span></button> : null}
             {canSendPaymentReminder ? (
               <button type="button" disabled={paymentReminderBusy} onClick={() => void onSendPaymentReminder?.()} className="group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left text-[#26323A] transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2] disabled:opacity-60">
                 <span className="text-sm font-semibold">Email payment reminder</span><span aria-hidden="true" className="text-lg text-[#9AA6AC]">{paymentReminderBusy ? "…" : "›"}</span>
@@ -598,7 +620,7 @@ function ApplicationDetailsDrawer({
             )) : !canSendPaymentReminder ? <p className="py-6 text-center text-sm text-[#6B747B]">No actions are available for this application.</p> : null}
           </div>}
         </div>
-        {adjustmentOpen ? <CycleAdjustmentDialog programId={program.id} studentId={row.request.student_profile_id} studentName={row.student?.full_name || "Student"} requestId={row.request.id} timeZone={program.schedule_timezone || "UTC"} onClose={() => setAdjustmentOpen(false)} onSaved={() => { void loadStudentActivity(program.id, row.request.student_profile_id, "application").then(setStudentEvents).catch(() => {}); }} /> : null}
+        {adjustmentOpen ? <MonthTuitionDialog programId={program.id} studentId={row.request.student_profile_id} studentName={row.student?.full_name || "Student"} requestId={row.request.id} timeZone={program.schedule_timezone || "UTC"} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setOpeningDecisionVersion(v=>v+1); void loadStudentActivity(program.id, row.request.student_profile_id, "application").then(setStudentEvents).catch(() => {}); }} /> : null}
       </div>
     </div>,
     document.body,
@@ -957,7 +979,7 @@ export function ApplicationDecisionModal({
   target: { request: RequestWithContext; action: "approved" | "waitlisted" | "rejected" };
   busy?: boolean;
   onClose: () => void;
-  onSubmit: (options: { paymentType?: PaymentType; priceMonthlyCents?: number | null; priceAnnualCents?: number | null; paymentBypassed?: boolean; paymentBypassedExternal?: boolean; note?: string | null }) => void;
+  onSubmit: (options: { paymentType?: PaymentType; priceMonthlyCents?: number | null; priceAnnualCents?: number | null; paymentBypassed?: boolean; paymentBypassedExternal?: boolean; openingTuition?: OpeningTuition | null; note?: string | null }) => void;
 }) {
   const requestedPaymentType: PaymentType = target.request.payment_type === "annual" ? "annual" : "monthly";
   const programOptions = target.request.program ? programPaymentOptions(target.request.program) : [];
@@ -972,6 +994,10 @@ export function ApplicationDecisionModal({
   const [bypassPayment, setBypassPayment] = useState(false);
   const [bypassExternal, setBypassExternal] = useState(false);
   const [confirmPlanMismatch, setConfirmPlanMismatch] = useState(false);
+  const [openingMonth, setOpeningMonth] = useState(() => billingMonth(target.request.requested_at || new Date(), target.request.program?.schedule_timezone || "UTC"));
+  const [openingAmount, setOpeningAmount] = useState<string | null>(null);
+  const [openingError, setOpeningError] = useState<string | null>(null);
+  const calendarMonthly = billingMode === "monthly" && target.request.program?.monthly_billing_anchor === "first_of_month";
   const studentName = target.request.student?.full_name?.trim() || "this student";
   const title = target.action === "approved" ? "Accept application" : target.action === "waitlisted" ? "Waitlist application" : "Reject application";
   const defaultNote =
@@ -993,7 +1019,17 @@ export function ApplicationDecisionModal({
 
   function submit() {
     const numericPrice = Math.max(0, Math.round(Number(price || "0") * 100));
+    let openingTuition: OpeningTuition | null = null;
+    try {
+      if (!bypassPayment && calendarMonthly) {
+        const amountCents = Math.round(Number(openingAmount ?? price) * 100);
+        openingTuition = parseOpeningTuition({ month: openingMonth, amountCents, settlement: amountCents === 0 ? "waiver" : "due" });
+        openingTuitionPlan(openingTuition!, numericPrice, target.request.program?.schedule_timezone || "UTC", new Date(), !target.request.program?.is_ongoing && target.request.program?.billing_end_behavior === "fixed_months" ? target.request.program?.billing_duration_months ?? target.request.program?.duration_months : null, false);
+      }
+      setOpeningError(null);
+    } catch (error) { setOpeningError(error instanceof Error ? error.message : "Check the opening payment."); return; }
     onSubmit({
+      openingTuition,
       paymentBypassed: target.action === "approved" ? bypassPayment : false,
       paymentBypassedExternal: target.action === "approved" && bypassPayment ? bypassExternal : false,
       paymentType: billingMode,
@@ -1015,7 +1051,7 @@ export function ApplicationDecisionModal({
   useModalFocusTrap(containerRef, true, onClose);
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#26323A]/35 px-5 backdrop-blur-sm">
-      <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="w-full max-w-sm rounded-[28px] bg-white p-5 text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.22)] outline-none">
+      <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="max-h-[90svh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-5 text-[#26323A] outline-none">
         <p className="text-xs font-semibold uppercase tracking-wide text-[#6B747B]">{target.request.program?.title ?? "Class application"}</p>
         <h2 className="mt-1 text-xl font-semibold">{title}</h2>
         <p className="mt-2 text-sm leading-6 text-[#6B747B]">{studentName}</p>
@@ -1089,6 +1125,15 @@ export function ApplicationDecisionModal({
                   <input value={price} onChange={(event) => setPrice(event.target.value)} inputMode="decimal" className="mt-1 h-11 w-full rounded-[10px] border border-[#B9C3C8] px-3 text-sm font-semibold outline-none focus:border-[#2F8FB3]" />
                 </label>
                 {billingMode === "annual" && target.request.program ? <p className="text-xs leading-5 text-[#7B858C]">{annualDealText(target.request.program)}</p> : null}
+                {calendarMonthly ? <fieldset className="space-y-3 border-t border-[#D6DCE0] pt-3">
+                  <legend className="px-0 pt-3 text-sm font-semibold">First month</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="min-w-0 text-sm">Month<input aria-label="First month owed" type="month" value={openingMonth} max={billingMonth(new Date(),target.request.program?.schedule_timezone||"UTC")} onChange={event=>{setOpeningMonth(event.target.value);setOpeningError(null);}} className="mt-1 h-11 w-full min-w-0 rounded-lg border border-[#B9C3C8] px-2 focus-visible:outline-2 focus-visible:outline-[#17624F]" /></label>
+                    <label className="min-w-0 text-sm">Tuition ($)<input aria-label="Opening month tuition" inputMode="decimal" value={openingAmount??price} onChange={event=>{setOpeningAmount(event.target.value);setOpeningError(null);}} className="mt-1 h-11 w-full min-w-0 rounded-lg border border-[#B9C3C8] px-3 focus-visible:outline-2 focus-visible:outline-[#17624F]" /></label>
+                  </div>
+                  <p className="text-xs text-[#657178]">Full tuition by default. Enter a reduced amount or $0 to waive.</p>
+                  {openingError ? <p role="alert" className="text-sm text-[#B42318]">{openingError}</p> : null}
+                </fieldset> : null}
               </>
             ) : null}
           </div>

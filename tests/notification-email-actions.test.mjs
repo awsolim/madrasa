@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {opening} from './helpers/opening-tuition.mjs';
+import {billingMonth} from '../src/lib/finance/billing-month.ts';
 
 async function compile(path){return ts.transpileModule(await readFile(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;}
 const shellCode=await compile('src/lib/email/resend.ts');
 const notificationCode=await compile('src/lib/email/notifications.ts');
 const approvalCode=await compile('src/app/api/programs/[programId]/applications/[requestId]/approve/route.ts');
 function fixture(profiles=[{id:'parent',email:'parent@example.test',account_type:'parent'}]){
-  const sent=[],shell={},notifications={};
+  const sent=[],approved=[],shell={},notifications={};
   vm.runInNewContext(shellCode,{exports:shell,URL,process:{env:{NEXT_PUBLIC_APP_URL:'https://madrasa.ca'}},require:name=>{assert.equal(name,'server-only');return{};}});
   shell.sendEmail=async email=>{sent.push(email);return{ok:true,skipped:false};};
   const db={auth:{getUser:async()=>({data:{user:{id:'director'}},error:null})},from:table=>({
@@ -17,7 +19,7 @@ function fixture(profiles=[{id:'parent',email:'parent@example.test',account_type
     in:async()=>({data:profiles,error:null}),
     maybeSingle:async()=>({data:{
       enrollment_requests:{id:'application-id',program_id:'class-id',student_profile_id:'child',parent_profile_id:'parent',status:'pending',payment_type:'monthly'},
-      programs:{id:'class-id',mosque_id:'masjid',title:'Al Tarteel',is_paid:true,price_monthly_cents:10000},
+      programs:{id:'class-id',mosque_id:'masjid',title:'Al Tarteel',is_paid:true,price_monthly_cents:10000,monthly_billing_anchor:'first_of_month'},
       profiles:{full_name:'Daughter'},mosques:{slug:'assiddiq'},
     }[table],error:null}),
     then(resolve){return Promise.resolve({error:null}).then(resolve);},
@@ -28,7 +30,7 @@ function fixture(profiles=[{id:'parent',email:'parent@example.test',account_type
     if(name.endsWith('/notifications/preferences'))return{filterNotificationRecipients:async(_db,ids)=>ids};
     throw Error(name);
   }});
-  return{sent,db,shell,notifications};
+  return{sent,approved,db,shell,notifications};
 }
 const action={label:'Complete Registration',href:'https://assiddiq.madrasa.ca/registration/application-id'};
 const email={eventKey:'approved:application-id',title:'Application approved',subject:'Application approved: Al Tarteel',message:'Complete registration for your child.',action};
@@ -53,12 +55,15 @@ test('emails with no action do not render an empty button or undefined URL',asyn
   assert.match(h.sent[0].html,/Open the app to view or respond/);
   assert.doesNotMatch(h.sent[0].html,/If the button does not work|href="undefined"|Complete Registration/);
 });
-test('the actual paid approval route sends its registration button through the real shared renderer',async()=>{
+for(const openingTuition of [null,{month:'2026-12',amountCents:10000,settlement:'due'}])test(`the paid approval route atomically saves ${openingTuition?'opening tuition':'normal tuition'} and sends its registration button`,async()=>{
   const h=fixture(),route={};
   vm.runInNewContext(approvalCode,{exports:route,Response,Date,require:name=>{
     if(name.endsWith('/programs/auth'))return{requireProgramApplicationDecisionAccess:async()=>({ok:true})};
     if(name.endsWith('/finance/audit'))return{recordFinanceAuditEvent:async()=>{}};
-    if(name.endsWith('/finance/payment-terms'))return{createApprovedPaymentTerms:async()=>{}};
+    if(name.endsWith('/finance/payment-terms'))return{createApprovedPaymentTerms:async(_db,input)=>{h.approved.push(input)}};
+    if(name.endsWith('/finance/opening-tuition'))return opening;
+    if(name.endsWith('/finance/billing-month'))return {billingMonth};
+    if(name.endsWith('/finance/opening-tuition-server'))return{expireApprovalCheckout:async()=>null,assertOpeningTuitionIntake:async()=>{}};
     if(name.endsWith('/push/send-push'))return{sendPushNotification:async()=>{}};
     if(name.endsWith('/email/notifications'))return h.notifications;
     if(name.endsWith('/email/resend'))return h.shell;
@@ -66,8 +71,9 @@ test('the actual paid approval route sends its registration button through the r
     if(name.endsWith('/monitoring/log-error'))return{logServerError:async()=>{}};
     throw Error(name);
   }});
-  const response=await route.POST(new Request('https://assiddiq.madrasa.ca/api/programs/class-id/applications/application-id/approve',{method:'POST',headers:{authorization:'Bearer synthetic'},body:JSON.stringify({paymentType:'monthly',priceMonthlyCents:10000})}),{params:Promise.resolve({programId:'class-id',requestId:'application-id'})});
+  const response=await route.POST(new Request('https://assiddiq.madrasa.ca/api/programs/class-id/applications/application-id/approve',{method:'POST',headers:{authorization:'Bearer synthetic'},body:JSON.stringify({paymentType:'monthly',priceMonthlyCents:10000,openingTuition})}),{params:Promise.resolve({programId:'class-id',requestId:'application-id'})});
   assert.equal(response.status,200);
+  assert.equal(h.approved[0].decisionMode,'approval');assert.deepEqual(structuredClone(h.approved[0].openingTuition),openingTuition ?? {month:billingMonth(new Date(),'UTC'),amountCents:10000,settlement:'due'});
   assert.equal(h.sent.length,1);
   assert.equal(h.sent[0].to,'parent@example.test');
   assert.equal(h.sent[0].subject,'Application approved · Al Tarteel');
