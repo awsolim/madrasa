@@ -96,7 +96,18 @@ export async function previewMonthTuition(db: DB, programId: string, studentId: 
     if (earlierIds.length > 5) throw new Error("Earlier subscriptions need individual review.");
     for (const id of earlierIds) {
       const earlier = await stripe.subscriptions.retrieve(id, {}, options);
-      if (earlier.start_date < bounds.end && (!earlier.ended_at || earlier.ended_at > bounds.start)) throw new Error("More than one subscription covered this month. Review their payments before adjusting tuition.");
+      if (earlier.start_date < bounds.end && (!earlier.ended_at || earlier.ended_at > bounds.start)) {
+        // A replaced, cancelled attempt can share the calendar month without
+        // representing tuition received or still owed. Prove that from Stripe;
+        // dates or a locally superseded status alone are not enough.
+        const replaced = earlier.status === "canceled" && earlier.ended_at && earlier.ended_at <= sub.start_date
+          && earlier.metadata.program_id === programId && earlier.metadata.student_profile_id === studentId;
+        const earlierInvoices = replaced ? await subscriptionInvoices(stripe, earlier.id, options) : null;
+        const noMoneyOrDebt = earlierInvoices && earlierInvoices.every(invoice => invoice.amount_paid === 0
+          && !invoice.pre_payment_credit_notes_amount && !invoice.post_payment_credit_notes_amount
+          && (invoice.status === "void" || (invoice.status === "paid" && invoice.total === 0 && invoice.amount_remaining === 0)));
+        if (!noMoneyOrDebt) throw new Error("More than one subscription has payments or unresolved billing for this month. Review their payments before adjusting tuition.");
+      }
     }
     const opening = parseOpeningTuition(terms?.opening_tuition ?? (sub.metadata.opening_tuition ? JSON.parse(sub.metadata.opening_tuition) : null));
     const firstMonth = opening?.month ?? billingMonth(sub.start_date * 1000, timeZone);

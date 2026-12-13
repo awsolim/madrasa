@@ -2,6 +2,7 @@
 
 "use client";
 import { openingTuitionPlan, parseOpeningTuition, openingTuitionAgreement, type OpeningTuition } from "@/lib/finance/opening-tuition";
+import { EndEnrollmentDialog } from "@/components/data/end-enrollment-dialog";
 import { AdminNotifications } from "@/components/data/admin-notifications";
 import { filterAdminMembers, memberClasses, type MemberRoleFilter, type MemberActivityFilter } from "@/lib/admin-member-directory";
 
@@ -5717,7 +5718,6 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
   const sessionDayParam = searchParams.get("day");
   const sessionStartParam = searchParams.get("start");
   const sessionEndParam = searchParams.get("end");
-  const [mosque, setMosque] = useState<Mosque | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [students, setStudents] = useState<Array<{ enrollment: Enrollment; profile: StudentDisplay | null; parent?: ParentDisplay | null; subscription?: ProgramSubscription | null; trackIds: string[] }>>([]);
   const [tracks, setTracks] = useState<ProgramTrack[]>([]);
@@ -5742,21 +5742,16 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
   const [studentFileRow, setStudentFileRow] = useState<FinanceEnrollmentRow | null>(null);
   const [studentFileProgram, setStudentFileProgram] = useState<Program | null>(null);
   const [studentFileAction, setStudentFileAction] = useState<{ row: FinanceEnrollmentRow; action: FinanceAction } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kickTarget, setKickTarget] = useState<{ studentId: string; studentName: string; subscription?: ProgramSubscription | null } | null>(null);
-  const kickModalRef = useRef<HTMLDivElement>(null);
   const [noteTarget, setNoteTarget] = useState<{ item: { enrollment: Enrollment; profile: StudentDisplay | null; parent?: ParentDisplay | null }; confirmedParent?: boolean } | null>(null);
   const [reviewTarget, setReviewTarget] = useState<{ request: RequestWithContext; action: "approved" | "rejected" } | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [toast, setToast] = useState<EditorToastState | null>(null);
-  const [showKickMessage, setShowKickMessage] = useState(false);
-  const [kickMessage, setKickMessage] = useState("");
 
-  useModalFocusTrap(kickModalRef, Boolean(kickTarget), () => setKickTarget(null));
 
   useEffect(() => {
     if (cameFrom && originStudentId) {
@@ -5920,7 +5915,6 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
     if (!rosterSnapshot) {
       return;
     }
-    setMosque(rosterSnapshot.mosque);
     setProgram(rosterSnapshot.program);
     setTracks(rosterSnapshot.tracks);
     setTrackDaysById(rosterSnapshot.trackDaysById);
@@ -5952,49 +5946,6 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
   useEffect(() => {
     setLoading(rosterQueryLoading);
   }, [rosterQueryLoading]);
-
-  async function kickStudent(studentId: string, customMessage?: string) {
-    if (!program || !mosque || !currentUserId) {
-      return;
-    }
-
-    setBusyStudentId(studentId);
-    setError(null);
-    const targetStudent = students.find((student) => student.enrollment.student_profile_id === studentId);
-    if (hasActiveRecurringSubscription(targetStudent?.subscription ?? null)) {
-      setError("End this student's active subscription before removing them from class.");
-      setBusyStudentId(null);
-      return;
-    }
-
-    const reviewNote = customMessage?.trim() || `You were removed from ${program.title}.`;
-    const token = (await loadCachedSession())?.access_token;
-    const response = await fetch(`/api/programs/${program.id}/students/${studentId}/remove`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ message: reviewNote }),
-    });
-    const result = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      setError(result.error ?? "Could not remove this student.");
-      setBusyStudentId(null);
-      return;
-    }
-
-    window.dispatchEvent(new Event("tareeqah:notifications-changed"));
-    invalidatePrivateSnapshots(`students:${slug}:${programId}:`);
-    const refreshedRoster = await fetchTeacherRoster();
-    await refetchRoster();
-    const stillVisible = refreshedRoster.students.some((student) => student.enrollment.student_profile_id === studentId && isCurrentEnrollmentStatus(student.enrollment.status));
-    setBusyStudentId(null);
-    if (stillVisible) {
-      setError("The student was updated, but they are still appearing in the active roster. Try refreshing the page.");
-      return;
-    }
-    setKickTarget(null);
-    setShowKickMessage(false);
-    setKickMessage("");
-  }
 
   function openStudentFile(student: TeacherStudentItem) {
     if (!program) return;
@@ -6296,83 +6247,11 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
           setStudentFileRow(null);
           router.push(notesHref(studentFileRow.enrollment.student_profile_id));
         }
-        else if (action === "remove_student") { setKickTarget({ studentId: studentFileRow.enrollment.student_profile_id, studentName: studentFileRow.student?.full_name ?? "this student", subscription: studentFileRow.subscription }); setShowKickMessage(false); setKickMessage(""); }
+        else if (action === "remove_student") { setKickTarget({ studentId: studentFileRow.enrollment.student_profile_id, studentName: studentFileRow.student?.full_name ?? "this student", subscription: studentFileRow.subscription }); }
         else setStudentFileAction({ row: studentFileRow, action });
       }} /> : null}
       {studentFileAction && studentFileProgram ? <FinanceActionModal row={studentFileAction.row} action={studentFileAction.action} program={studentFileProgram} onClose={() => setStudentFileAction(null)} onSuccess={() => { const target = students.find((student) => student.enrollment.student_profile_id === studentFileAction.row.enrollment.student_profile_id); if (target) openStudentFile(target); }} /> : null}
-      {kickTarget ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#26323A]/35 px-6 backdrop-blur-sm">
-          <div ref={kickModalRef} role="dialog" aria-modal="true" tabIndex={-1} className="w-full max-w-sm rounded-[28px] bg-white p-5 text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.22)] outline-none">
-            {hasActiveRecurringSubscription(kickTarget.subscription ?? null) ? (
-              <>
-                <h2 className="text-xl font-semibold">End subscription first</h2>
-                <p className="mt-2 text-sm leading-6 text-[#6B747B]">
-                  {kickTarget.studentName} has an active subscription in {program.title}. You must end it in finances before removing the student from class.
-                </p>
-                <div className="mt-5 flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setKickTarget(null)}
-                    className="px-2 py-2 text-sm font-semibold text-[#6B747B]"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => router.push(`${typeof window !== "undefined" && (window.location.pathname.startsWith(`/m/${slug}/admin/`) || window.location.pathname.startsWith("/admin/")) ? `/m/${slug}/admin/programs` : `/m/${slug}/teacher/classes`}/${programId}/finances`)}
-                    className="rounded-full bg-[#17624F] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#104C3E]"
-                  >
-                    Go to Finances
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <h2 className="text-xl font-semibold">Remove from class?</h2>
-                <p className="mt-2 text-sm leading-6 text-[#6B747B]">
-                  {kickTarget.studentName} will be marked as kicked from {program.title}. This keeps the finance record for audit history and sends a notification in their inbox.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowKickMessage((value) => !value)}
-                  className="mt-4 text-sm font-semibold text-[#2F8FB3] underline-offset-4 hover:underline"
-                >
-                  {showKickMessage ? "Remove message" : "Add message"}
-                </button>
-                {showKickMessage ? (
-                  <textarea
-                    value={kickMessage}
-                    onChange={(event) => setKickMessage(event.target.value)}
-                    placeholder={`Optional message. Default: You were removed from ${program.title}.`}
-                    className="mt-3 min-h-24 w-full resize-none rounded-2xl border border-[#D6DCE0] bg-[#F8FAFB] px-4 py-3 text-sm leading-6 text-[#26323A] outline-none focus:border-[#2F8FB3]"
-                  />
-                ) : null}
-                <div className="mt-5 flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setKickTarget(null);
-                      setShowKickMessage(false);
-                      setKickMessage("");
-                    }}
-                    className="px-2 py-2 text-sm font-semibold text-[#6B747B]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => kickStudent(kickTarget.studentId, kickMessage)}
-                    disabled={busyStudentId === kickTarget.studentId}
-                    className="rounded-full bg-[#FCE8E4] px-5 py-2.5 text-sm font-semibold text-[#C83F31] transition-colors hover:bg-[#F9D8D1] disabled:opacity-60"
-                  >
-                    {busyStudentId === kickTarget.studentId ? "Removing..." : "Remove from class"}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      ) : null}
+      {kickTarget ? <EndEnrollmentDialog programId={program.id} studentId={kickTarget.studentId} studentName={kickTarget.studentName} onClose={() => setKickTarget(null)} onEnded={() => { setKickTarget(null); setStudentFileRow(null); setStudentFileProgram(null); void refetchRoster(); }} /> : null}
       {noteTarget?.item.parent && !noteTarget.confirmedParent ? (
         <ChildNoteRecipientPrompt
           studentName={noteTarget.item.profile?.full_name ?? "this child"}
@@ -6805,14 +6684,6 @@ function localDateKey(value: Date) {
 }
 function formatFinanceShortDate(value: string | null | undefined) {
   return formatShortDate(value);
-}
-
-function hasActiveRecurringSubscription(subscription: ProgramSubscription | null | undefined) {
-  if (!subscription?.stripe_subscription_id) {
-    return false;
-  }
-  const status = subscription.status?.toLowerCase();
-  return !["canceled", "cancelled", "incomplete_expired"].includes(status);
 }
 
 function financeAuditFallbackSummary(row: FinanceEnrollmentRow, program: Program) {

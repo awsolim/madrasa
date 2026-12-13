@@ -12,6 +12,13 @@ const bridge={parent:{subscription_details:{metadata:{calendar_alignment:'v1',ca
 test('bridge coverage stops January 1, not at the zero-price monthly placeholder period',()=>{
   assert.deepEqual(invoiceBillingCoverage(bridge),{periods:[{start,end}],complete:true});
 });
+test('the live subscription display and next billing use January 1 during the alignment bridge',()=>{
+ const subscription={schedule:'schedule',metadata:bridge.parent.subscription_details.metadata,items:{has_more:false,data:[{current_period_start:start,current_period_end:start+31*86400,price:{unit_amount:0,recurring:{interval:'month'}}}]}};
+ assert.deepEqual(structuredClone(coverage.subscriptionBillingPeriod(subscription)),{start,end});
+ for(const change of [s=>{s.schedule=null},s=>{s.metadata.calendar_alignment_bridge_start=String(start+1)},s=>{s.metadata.calendar_alignment_bridge_end='NaN'},s=>{s.items.data[0].price.unit_amount=10000},s=>{s.items.has_more=true}]){
+  const copy=structuredClone(subscription);change(copy);assert.deepEqual(structuredClone(coverage.subscriptionBillingPeriod(copy)),{start,end:start+31*86400});
+ }
+});
 test('normal monthly, annual and no-charge recurring invoice periods are retained',()=>{
   for(const amount of [0,10000,100000]){
     const period={start,end:start+(amount===100000?365:31)*86400};

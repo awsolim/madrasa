@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import vm from 'node:vm';import ts from 'typescript';
+const code=ts.transpileModule(await readFile(new URL('../src/app/api/programs/[programId]/announcements/notify/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+function fixture(fail=false){
+ const delivered=[];
+ const tables={program_announcements:[{id:'notice',program_id:'class',message:'Class update',target_program_track_ids:[]}],programs:[{id:'class',title:'Quran',mosque_id:'masjid'}],mosques:[{id:'masjid',slug:'demo'}],enrollments:[{id:'active',program_id:'class',student_profile_id:'student',status:'active'},{id:'former',program_id:'class',student_profile_id:'former',status:'withdrawn'}],enrollment_tracks:[],parent_child_links:[{mosque_id:'masjid',child_profile_id:'student',parent_profile_id:'parent'},{mosque_id:'other',child_profile_id:'student',parent_profile_id:'foreign_parent'},{mosque_id:'masjid',child_profile_id:'former',parent_profile_id:'former_parent'}]};
+ const db={auth:{getUser:async()=>({data:{user:{id:'director'}}})},rpc:async()=>({data:true}),from(table){const filters=[];const result=()=>({data:(tables[table]??[]).filter(row=>filters.every(fn=>fn(row))),error:fail&&table==='enrollments'?Error('unavailable'):null});const q={select(){return q},eq(k,v){filters.push(row=>row[k]===v);return q},in(k,vs){filters.push(row=>vs.includes(row[k]));return q},maybeSingle:async()=>({...result(),data:result().data[0]}),then(resolve){return Promise.resolve(result()).then(resolve)}};return q}};
+ const exports={};vm.runInNewContext(code,{exports,Response,Set,require:name=>{
+  if(name.endsWith('/supabase/service'))return{createSupabaseServiceClient:()=>db};if(name.endsWith('/push/send-push'))return{sendPushNotification:async(_db,p)=>delivered.push(p.recipientProfileIds)};
+  if(name.endsWith('/email/resend'))return{getTenantAppUrl:()=> 'https://demo.madrasa.ca'};if(name.endsWith('/email/notifications'))return{sendProfileNotificationEmails:async(_db,ids)=>delivered.push(ids)};
+  if(name.endsWith('/monitoring/log-error'))return{logServerError:async()=>{}};throw Error(name);
+ }});return{delivered,run:()=>exports.POST(new Request('https://example.test/api',{method:'POST',headers:{authorization:'Bearer test'},body:JSON.stringify({announcementId:'notice'})}),{params:Promise.resolve({programId:'class'})})};
+}
+test('class announcements reach only active students and their same-masjid parents',async()=>{const h=fixture();assert.equal((await h.run()).status,200);assert.equal(h.delivered.length,2);for(const ids of h.delivered)assert.deepEqual(Array.from(ids).sort(),['parent','student'])});
+test('an uncertain active roster never falls back to notifying former students',async()=>{const h=fixture(true);assert.equal((await h.run()).status,500);assert.equal(h.delivered.length,0)});

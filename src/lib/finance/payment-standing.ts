@@ -7,7 +7,7 @@ import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { checkStripeBilling } from "./check-stripe-billing";
 import { readCycleAdjustments } from "./cycle-adjustment-server";
 import { mergeBillingMonthChecks } from "./billing-month";
-import { invoiceBillingCoverage } from "./invoice-coverage";
+import { invoiceBillingCoverage, subscriptionBillingPeriod } from "./invoice-coverage";
 import { paymentPeriod, reminderCooldown, stripeInvoiceUrl, type PaymentStanding, type PaymentReminder } from "./payment-reminder";
 
 type DB = SupabaseClient<Database>;
@@ -33,7 +33,11 @@ export async function loadPaymentStanding(db: DB, programId: string, studentId: 
   let currentSubscription: PaymentStanding["subscription"];
   const currentId = subscriptions.data[0]?.stripe_subscription_id;
   for (const subscription of ids) checks.push(await checkStripeBilling(stripe!, subscription, options, deadline, month, batch => batch.forEach(invoice => invoices.set(invoice.id, invoice)), adjustments, live => {
-    if (live.id === currentId) currentSubscription = { id: live.id, status: live.status, cancelAtPeriodEnd: live.cancel_at_period_end, paused: Boolean(live.pause_collection) };
+    if (live.id === currentId) {
+      const period = subscriptionBillingPeriod(live);
+      currentSubscription = { id: live.id, status: live.status, cancelAtPeriodEnd: live.cancel_at_period_end, paused: Boolean(live.pause_collection),
+        periodStart: period.start ? iso(period.start) : null, periodEnd: period.end ? iso(period.end) : null };
+    }
   }));
   const check = checks.length ? mergeBillingMonthChecks(checks) : null;
   const invoiceDetails: PaymentStanding["invoices"] = [];

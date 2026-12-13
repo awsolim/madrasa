@@ -8,17 +8,18 @@ import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as monthHelpers from '../src/lib/finance/billing-month.ts';
 import {simpleBillingStatus} from '../src/lib/finance/simple-billing-status.ts';
+import * as enrollmentStatus from '../src/lib/programs/enrollment-status.ts';
 const recorded = {};
 vm.runInNewContext(ts.transpileModule(await fs.readFile(new URL('../src/lib/finance/recorded-billing-month.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: recorded, Date, require: () => monthHelpers });
 const code = ts.transpileModule(await fs.readFile(new URL('../src/components/data/billing-roster.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-function render({ filter = 'all', checks = {}, error = null, data = true, applicants = [], additionalRows = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
+function render({ cohort = 'current', filter = 'all', checks = {}, error = null, data = true, applicants = [], additionalRows = [], checkedAt = '2026-11-27T18:00:00Z', selectedMonth = checkedAt.slice(0, 7), responseMonth = selectedMonth } = {}) {
   let state = 0;
   const exports = {};
   class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [checkedAt])); } static now() { return Date.parse(checkedAt); } }
   vm.runInNewContext(code, { exports, Date: ClockDate, Intl, require: name => {
-    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? selectedMonth : initial === 'all' ? filter : initial) };
+    if (name === 'react') return { ...React, useState: initial => React.useState(state++ === 0 ? selectedMonth : initial === 'all' ? filter : initial === 'current' ? cohort : initial) };
     if (name === 'react/jsx-runtime') return jsx;
     if (name.endsWith('/billing-month')) return monthHelpers;
     if (name.endsWith('/recorded-billing-month')) return recorded;
@@ -27,6 +28,7 @@ function render({ filter = 'all', checks = {}, error = null, data = true, applic
     if (name.endsWith('/use-refresh-on-return')) return { useRefreshOnReturn() {} };
     if (name.endsWith('/payment-reminder-dialog')) return { PaymentReminderDialog: () => null };
     if(name.endsWith('/simple-billing-status'))return{simpleBillingStatus};
+    if(name.endsWith('/enrollment-status'))return enrollmentStatus;
     if (name.endsWith('/utils')) return { cn: (...items) => items.filter(Boolean).join(' ') };
     throw new Error(name);
   } });
@@ -121,16 +123,33 @@ test('a withdrawn registration with no outstanding balance is excluded from curr
   assert.match(html,/Accepted Daughter/);
   assert.match(html,/Enrollment incomplete/);
 });
-test('withdrawal does not hide a confirmed outstanding payment or an unverified Stripe balance',()=>{
+test('former balances and uncertainty mark the selector without entering current rows or counts',()=>{
   for(const check of [checks.owing,undefined]){
     const html=render({checks:{...checks,...(check?{former:check}:{})},additionalRows:[withdrawn]});
-    assert.match(html,/Former Student/);
-    assert.match(html,/>5<\/strong> All/);
+    assert.doesNotMatch(html,/Former Student/);
+    assert.match(html,/>4<\/strong> All/);
+    assert.match(html,/1 former student needs attention/);
+    assert.match(html,/1 needs attention/);
+    const former=render({cohort:'former',checks:{...checks,...(check?{former:check}:{})},additionalRows:[withdrawn]});
+    assert.match(former,/Former Student/);assert.match(former,/>1<\/strong> All/);
+    assert.match(former,/All balances/);assert.doesNotMatch(former,/aria-label="Billing month"/);
+    assert.match(former,check?/>Payment overdue</:/>Could not verify</);
   }
 });
 test('closed non-Stripe registrations leave the current roster but historical month records remain available',()=>{
   const local={...withdrawn,subscription:null};
   assert.doesNotMatch(render({checks,additionalRows:[local]}),/Former Student/);
-  const historical=render({selectedMonth:'2026-10',checks:{former:checks.paid},additionalRows:[withdrawn]});
+  const historical=render({cohort:'former',selectedMonth:'2026-10',checks:{former:checks.paid},additionalRows:[withdrawn]});
   assert.match(historical,/Former Student/);
+  assert.match(historical,/>Settled</);assert.doesNotMatch(historical,/need attention/);
+});
+
+test('former settled records remain findable and applicant counts stay in the current cohort',()=>{
+ const html=render({cohort:'former',checks:{former:{group:'current',label:'Billing ended',bills:[]}},additionalRows:[withdrawn],applicants:[{request:{id:'accepted'},student:{full_name:'New Applicant'}}]});
+ assert.match(html,/Former Student/);assert.match(html,/>Settled</);assert.doesNotMatch(html,/New Applicant|need attention/);
+ assert.match(html,/>1<\/strong> All/);assert.match(html,/>1<\/strong> In order/);
+});
+test('an active enrollment whose billing ended explains the mismatch rather than claiming a failed lookup',()=>{
+ const html=render({checks:{paid:{group:'current',label:'Outside billing period',bills:[],applicable:false}}});
+ assert.match(html,/>Billing stopped</);
 });

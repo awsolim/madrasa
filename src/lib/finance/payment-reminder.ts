@@ -10,7 +10,7 @@ export type PaymentReminder = {
   attemptedAt: string | null; sentAt: string | null; nextEligibleAt: string | null;
 };
 export type PaymentStanding = {
-  subscription?: { id: string; status: string; cancelAtPeriodEnd: boolean; paused: boolean };
+  subscription?: { id: string; status: string; cancelAtPeriodEnd: boolean; paused: boolean; periodStart?: string | null; periodEnd?: string | null };
   adjustments?: Array<{ month: string; kind: "waiver" | "external"; status: string }>;
   check: import("./billing-check").BillingCheck;
   invoices: Array<{ id: string; failure: string | null; nextRetryAt: string | null }>;

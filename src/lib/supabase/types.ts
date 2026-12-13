@@ -810,6 +810,10 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      finish_student_enrollment: {
+        Args: { p_program_id: string; p_student_id: string; p_actor_id: string; p_enrollment_id: string; p_subscription_id: string | null; p_terms_id: string | null; p_request_terms_id: string | null; p_cancelled_ids: string[]; p_checkout_ids: string[]; p_message: string; p_apply?: boolean };
+        Returns: boolean;
+      };
       save_application_payment_terms: { Args: { p_terms: Json; p_mode: string; p_expected_terms_id: string | null }; Returns: Json };
       begin_month_tuition_change: { Args: { p_program_id: string; p_student_id: string; p_actor_id: string; p_change: Json; p_reason: string }; Returns: Json };
       claim_month_tuition_change: { Args: { p_id: string }; Returns: boolean };

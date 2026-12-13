@@ -3,6 +3,7 @@ import type { BillingCheck } from "./billing-check";
 /** Simple wording retains the distinction between payment, waiver and uncertainty. */
 export function simpleBillingStatus(check: BillingCheck): { label: string; tone: "paid" | "unpaid" | "check" } {
   if(check.bills.length)return {label:"Payment overdue",tone:"unpaid"};
+  if(check.label === "Billing stopped")return {label:"Billing stopped",tone:"check"};
   if(check.group!=="current")return {label:"Could not verify",tone:"check"};
   if(check.label === "Waived")return {label:"Waived",tone:"paid"};
   if(check.label === "Paid externally")return {label:"Paid externally",tone:"paid"};

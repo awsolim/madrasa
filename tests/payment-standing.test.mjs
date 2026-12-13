@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import { createHash } from 'node:crypto';
 import * as helpers from '../src/lib/finance/payment-reminder.ts';
+import {coverage} from './helpers/opening-tuition.mjs';
 const code = ts.transpileModule(await readFile(new URL('../src/lib/finance/payment-standing.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 function harness({ emailEnabled = true, cooldown = false, processing = false, paid = false, mismatch = false, noPayer = false, databaseError = false } = {}) {
   const calls = [];
@@ -33,10 +34,10 @@ function harness({ emailEnabled = true, cooldown = false, processing = false, pa
     if (name === 'node:crypto') return { createHash };
     if (name.endsWith('/stripe/server')) return { getStripe: () => stripe, shouldUseStripeConnect: () => true };
     if (name === './payment-reminder') return helpers;
-    if (name === './invoice-coverage') return { invoiceBillingCoverage: () => ({ complete: true, periods: [] }) };
+    if (name === './invoice-coverage') return { invoiceBillingCoverage: () => ({ complete: true, periods: [] }), subscriptionBillingPeriod: coverage.subscriptionBillingPeriod };
     if (name === './billing-month') return { mergeBillingMonthChecks: checks => checks[0] };
     if (name === './cycle-adjustment-server') return {readCycleAdjustments:async()=>[]};
-    if (name === './check-stripe-billing') return { checkStripeBilling: async (_stripe, subscription, options, _deadline, month, observe, _adjustments, observeSubscription) => { calls.push(['subscription', subscription, options.stripeAccount, month?.value]); observeSubscription?.({id:subscription,status:'active',cancel_at_period_end:false,pause_collection:null}); observe([invoice]); return { bills: [bill], checkedAt: new Date().toISOString() }; } };
+    if (name === './check-stripe-billing') return { checkStripeBilling: async (_stripe, subscription, options, _deadline, month, observe, _adjustments, observeSubscription) => { calls.push(['subscription', subscription, options.stripeAccount, month?.value]); observeSubscription?.({id:subscription,status:'active',cancel_at_period_end:false,pause_collection:null,items:{data:[{current_period_start:1797134311,current_period_end:1799812711,price:{unit_amount:0,recurring:{interval:'month'}}}]},schedule:'schedule',metadata:{calendar_alignment:'v1',calendar_alignment_phase:'bridge',calendar_alignment_bridge_start:'1797134311',calendar_alignment_bridge_end:'1798815600'}}); observe([invoice]); return { bills: [bill], checkedAt: new Date().toISOString() }; } };
     throw Error(name);
   } });
   return { calls, standing:()=>exports.loadPaymentStanding(db,'class','child',undefined,false),run: () => exports.previewStudentReminders(db, { id: 'class', title: 'Class', mosque_id: 'mosque', schedule_timezone: 'America/Resolute' }, 'child', '2026-11') };
@@ -64,4 +65,5 @@ test('database failures fail closed instead of guessing recipients', async () =>
 });
 test('payment standing includes the freshly checked lifecycle of the current Stripe subscription',async()=>{
  const result=await harness().standing();assert.equal(result.standing.subscription.id,'sub_class_child');assert.equal(result.standing.subscription.status,'active');assert.equal(result.standing.subscription.cancelAtPeriodEnd,false);
+ assert.equal(result.standing.subscription.periodEnd,'2027-01-01T15:00:00.000Z');
 });

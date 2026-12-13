@@ -65,7 +65,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       return Response.json({ ok: true });
     }
 
-    const { data: enrollments } = await supabase.from("enrollments").select("id, student_profile_id, program_track_id").eq("program_id", programId);
+    const { data: enrollments, error: enrollmentError } = await supabase.from("enrollments").select("id, student_profile_id, program_track_id").eq("program_id", programId).eq("status", "active");
+    if (enrollmentError) throw new Error("Active announcement recipients could not be verified.");
     const enrollmentIds = (enrollments ?? []).map((enrollment) => enrollment.id);
     const { data: enrollmentTracks } = enrollmentIds.length
       ? await supabase.from("enrollment_tracks").select("enrollment_id, program_track_id").in("enrollment_id", enrollmentIds)
@@ -94,6 +95,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const { data: parentLinks } = await supabase
       .from("parent_child_links")
       .select("parent_profile_id, child_profile_id")
+      .eq("mosque_id", program.mosque_id)
       .in("child_profile_id", Array.from(qualifyingStudentIds));
 
     const recipientIds = new Set<string>(qualifyingStudentIds);

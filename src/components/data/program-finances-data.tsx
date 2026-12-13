@@ -9,7 +9,7 @@ import {
 export { FinanceActionModal, FinanceDetailsDrawer } from "@/components/data/student-record-file";
 import { selectCurrentPaymentTerms } from "@/lib/current-payment-terms";
 import Link from "@/components/layout/workspace-link";
-import { createPortal } from "react-dom";
+import { EndEnrollmentDialog } from "@/components/data/end-enrollment-dialog";
 import { useSearchParams } from "next/navigation";
 import { useWorkspacePathname as usePathname, useWorkspaceRouter as useRouter } from "@/components/layout/workspace-navigation";
 import { useEffect, useRef, useState } from "react";
@@ -20,10 +20,9 @@ import { awaitingEnrollmentRequests } from "@/lib/finance/awaiting-enrollment";
 import type { BillingCheck } from "@/lib/finance/billing-check";
 import { billingMonth, billingMonthOptions, validBillingMonth } from "@/lib/finance/billing-month";
 import { DirectorySkeleton } from "@/components/data/data-loading";
-import { useHideMobileChromeWhileMounted, useModalFocusTrap } from "@/hooks/use-modal-behavior";
 import { getCachedSessionSnapshot, loadCachedSession } from "@/lib/client-cache";
 import { friendlyErrorMessage } from "@/lib/errors";
-import { clearPrivatePage, invalidatePrivateSnapshots, invalidateQueryPrefix, loadPrivateSnapshot, operationalSnapshotKey, readPrivatePage, useCachedQuery, writePrivatePage } from "@/lib/query-cache";
+import { clearPrivatePage, invalidateQueryPrefix, loadPrivateSnapshot, operationalSnapshotKey, readPrivatePage, useCachedQuery, writePrivatePage } from "@/lib/query-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
@@ -123,8 +122,6 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
   const [detailsBillingCheck, setDetailsBillingCheck] = useState<BillingCheck | undefined>();
   const openedStudentLink = useRef<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<FinanceEnrollmentRow | null>(null);
-  const [removeBusy, setRemoveBusy] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!initialPage);
   const [error, setError] = useState<string | null>(null);
 
@@ -348,7 +345,7 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
               const basePath = pathname.replace(/\/finances$/, "");
               router.push(`${basePath}/students/${row.enrollment.student_profile_id}/notes`);
             }
-            else if (action === "remove_student") { setRemoveError(null); setRemoveTarget(row); }
+            else if (action === "remove_student") { setRemoveTarget(row); }
             else setActionTarget({ row, action });
           }}
         />
@@ -366,20 +363,7 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
         />
       ) : null}
 
-      {removeTarget ? <ConfirmStudentRemovalModal row={removeTarget} program={program} busy={removeBusy} error={removeError} onClose={() => { if (!removeBusy) setRemoveTarget(null); }} onConfirm={async () => {
-        setRemoveBusy(true);
-        setRemoveError(null);
-        const token = (await loadCachedSession())?.access_token;
-        const response = await fetch(`/api/programs/${program.id}/students/${removeTarget.enrollment.student_profile_id}/remove`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({}) });
-        const result = await response.json().catch(() => ({})) as { error?: string };
-        setRemoveBusy(false);
-        if (!response.ok) { setRemoveError(result.error ?? "Could not remove this student."); return; }
-        setRemoveTarget(null);
-        setDetailsTarget(null);
-        invalidatePrivateSnapshots(`students:${slug}:${programId}:`);
-        invalidatePrivateSnapshots(`finances:${slug}:${programId}:`);
-        await loadFinanceRows();
-      }} /> : null}
+      {removeTarget ? <EndEnrollmentDialog programId={program.id} studentId={removeTarget.enrollment.student_profile_id} studentName={removeTarget.student?.full_name || "Student"} onClose={() => setRemoveTarget(null)} onEnded={() => { setRemoveTarget(null); setDetailsTarget(null); void loadFinanceRows(); }} /> : null}
     </section>
   );
 }
@@ -531,25 +515,6 @@ function ProgramFinanceTransactions({ program, onOpenStudent }: {
 }
 
 
-function ConfirmStudentRemovalModal({ row, program, busy, error, onClose, onConfirm }: { row: FinanceEnrollmentRow; program: Program; busy: boolean; error: string | null; onClose: () => void; onConfirm: () => void }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(containerRef, true, onClose);
-  useHideMobileChromeWhileMounted();
-  const activeSubscription = hasActiveRecurringSubscription(row.subscription);
-  return createPortal(<div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-[#26323A]/40 px-5 backdrop-blur-sm">
-    <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="w-full max-w-sm rounded-[24px] bg-white p-5 text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.24)] outline-none">
-      <h2 className="text-lg font-semibold">Remove from class?</h2>
-      <p className="mt-2 text-sm leading-6 text-[#66747C]">{activeSubscription ? `${row.student?.full_name || "This student"} has an active subscription. End it before removing the enrollment.` : `${row.student?.full_name || "This student"} will be removed from ${program.title}. Their application, payments, notes, and history will be preserved.`}</p>
-      {error ? <p className="mt-3 text-sm font-semibold text-[#B42318]">{error}</p> : null}
-      <div className="mt-5 flex justify-end gap-3">
-        <button type="button" disabled={busy} onClick={onClose} className="min-h-10 px-3 text-sm font-semibold text-[#66747C]">Cancel</button>
-        <button type="button" disabled={busy || activeSubscription} onClick={onConfirm} className="min-h-10 rounded-[10px] bg-[#B42318] px-4 text-sm font-semibold text-white disabled:opacity-45">{busy ? "Removing..." : "Remove student"}</button>
-      </div>
-    </div>
-  </div>, document.body);
-}
-
-
 const TERMINAL_PAYMENT_TERM_STATUSES = new Set(["superseded", "cancelled", "ended"]);
 
 
@@ -590,11 +555,6 @@ function financeStatus(row: FinanceEnrollmentRow) {
     return "Withdrawn";
   }
   return "Active";
-}
-
-
-function hasActiveRecurringSubscription(subscription: ProgramSubscription | null | undefined) {
-  return Boolean(subscription?.stripe_subscription_id && !["canceled", "cancelled", "incomplete_expired", "ended"].includes(subscription.status?.toLowerCase() ?? ""));
 }
 
 

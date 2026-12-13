@@ -19,6 +19,7 @@ import { DurableReceiptLink } from "@/components/data/durable-receipt-link";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
+import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
 import { downloadStudentHistory } from "@/lib/student-history-export";
 import { formatCurrencyAmount, formatEventTimestamp, formatFullDate, formatPrice, formatShortDate, formatStudentDetailGender } from "@/lib/programs/display";
 
@@ -390,6 +391,7 @@ export function FinanceDetailsDrawer({
   const [refundManagerOpen, setRefundManagerOpen] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
   const [adjustmentOpen, setAdjustmentOpen] = useState(false);
+  const [paymentActionsOpen, setPaymentActionsOpen] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
   const [standing, setStanding] = useState<PaymentStanding | null>(null);
   const [standingLoaded, setStandingLoaded] = useState(false);
@@ -467,17 +469,18 @@ export function FinanceDetailsDrawer({
   const archived = program.publication_status === "archived";
   const billingLocked = archived || Boolean(program.access_ends_at || program.lifecycle_operation_id) || ["paused", "cancelled", "completed", "archived"].includes(program.lifecycle_status);
   if (canViewFinances) {
-    if (!billingLocked) recordActions.push({ id: "adjust_one_payment", label: "Adjust month", description: "Correct one month's tuition or record an external payment." });
-    if (!billingLocked) recordActions.push({ id: "change_price", label: "Manage payment plan", description: "Change paid terms or waive future payments." });
-    recordActions.push({ id: "refund_payment", label: "Refund a payment", description: "Review payment history and return a custom amount." });
-    recordActions.push({ id: "payment_reminder", label: "Send payment reminder", description: "Preview reminders for confirmed unpaid invoices." });
+    recordActions.push({ id: "manage_payments", label: "Manage payments", description: "Adjust tuition, change future payments, or refund." });
+    if (standingLoaded && !standingError && standing?.check.bills.length) recordActions.push({ id: "payment_reminder", label: "Send payment reminder", description: "Preview reminders for confirmed unpaid invoices." });
   }
   if (!archived) recordActions.push({ id: "add_note", label: "Add note", description: "Add an internal note to this class record." });
   recordActions.push(
     { id: "download_history", label: "Download student history", description: "Export this student's permitted class history as a structured Excel report." },
   );
-  if (!archived && !program.lifecycle_operation_id && canViewFinances && hasActiveRecurringSubscription(row.subscription)) recordActions.push({ id: "end_subscription", label: "End subscription", description: "Stop recurring billing while preserving payment history.", tone: "danger" });
-  if (!archived && !program.lifecycle_operation_id && canManageEnrollments) recordActions.push({ id: "remove_student", label: "Remove from class", description: "End this enrollment while preserving the student's history.", tone: "danger" });
+  if (!archived && !program.lifecycle_operation_id && canManageEnrollments && isCurrentEnrollmentStatus(row.enrollment.status)) recordActions.push({ id: "remove_student", label: "End enrollment", description: "End enrollment and future billing. Existing balances remain due.", tone: "danger" });
+  const paymentActions: StudentRecordAction[] = [
+    ...(!billingLocked ? [{ id: "adjust_one_payment", label: "Adjust month", description: "Change one month's tuition." }, ...(isCurrentEnrollmentStatus(row.enrollment.status) ? [{ id: "change_price", label: "Change payment plan", description: "Change future pricing or waive future payments." }] : [])] : []),
+    { id: "refund_payment", label: "Refund a payment", description: "Return money already received." },
+  ];
 
   return createPortal(
     <div className="fixed inset-0 z-[2147483647] flex justify-end bg-[#26323A]/35 backdrop-blur-sm">
@@ -550,8 +553,8 @@ export function FinanceDetailsDrawer({
               <FinanceRecordFact label="Payment status">{!standingLoaded ? "Checking…" : standingError ? "Not verified" : <span className={cn("inline-flex rounded-full px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(billingCheck ? billingCheck.group === "attention" ? "danger" : billingCheck.group === "current" ? "positive" : "warning" : financeBadgeTone(financePaymentStatus(row, program))))}>{billingCheck?.label ?? financePaymentStatus(row, program)}</span>}</FinanceRecordFact>
               <FinanceRecordFact label="Subscription"><span className={cn("inline-flex rounded-md px-2.5 py-1 text-xs font-semibold", programStatusBadgeToneClass(financeBadgeTone(subscriptionStatus)))}>{subscriptionStatus}</span></FinanceRecordFact>
               <FinanceRecordFact label="Billing cycle">{row.paymentTerms ? financeBillingCycleLabel(row.paymentTerms, program) : "—"}</FinanceRecordFact>
-              <FinanceRecordFact label="Current period">{financeCurrentPeriodLabel(row)}</FinanceRecordFact>
-              <FinanceRecordFact label="Next billing">{financeNextBillingLabel(row)}</FinanceRecordFact>
+              <FinanceRecordFact label="Current period">{!standingLoaded ? "Checking…" : standingError ? "Not verified" : financeCurrentPeriodLabel(row, standing)}</FinanceRecordFact>
+              <FinanceRecordFact label="Next billing">{!standingLoaded ? "Checking…" : standingError ? "Not verified" : financeNextBillingLabel(row, standing)}</FinanceRecordFact>
               <FinanceRecordFact label="Checkout">{checkoutLinkStatus}</FinanceRecordFact>
             </dl>
             <PaymentCheckSummary standing={standing} loading={!standingLoaded} error={standingError} timeZone={timeZone} onRefresh={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} />
@@ -597,7 +600,8 @@ export function FinanceDetailsDrawer({
               invalidatePrivateSnapshots(`payment-history:${program.id}:`);
             }}
           /> : <div className="divide-y divide-[#E7ECEF]">
-            {recordActions.map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "adjust_one_payment") { setAdjustmentOpen(true); return; } if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("group flex min-h-14 w-full items-center justify-between gap-4 rounded-[10px] px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
+            {paymentActionsOpen ? <button type="button" onClick={() => setPaymentActionsOpen(false)} className="press-feedback min-h-11 text-sm font-semibold text-[#17624F]">‹ All actions</button> : null}
+            {(paymentActionsOpen ? paymentActions : recordActions).map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "manage_payments") { setPaymentActionsOpen(true); return; } if (action.id === "adjust_one_payment") { setAdjustmentOpen(true); return; } if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("press-feedback group flex min-h-14 w-full items-center justify-between gap-4 rounded-md px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
           </div> : null}
           {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
           {adjustmentOpen ? <MonthTuitionDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
@@ -1098,7 +1102,11 @@ function financeBillingCycleLabel(terms: ProgramPaymentTerms, program: Program |
 
 
 
-function financeCurrentPeriodLabel(row: FinanceEnrollmentRow) {
+function financeCurrentPeriodLabel(row: FinanceEnrollmentRow, standing?: PaymentStanding | null) {
+  const live = standing?.subscription;
+  if (live?.id === row.subscription?.stripe_subscription_id && live?.periodStart && live.periodEnd) {
+    return `${formatFinanceDate(live.periodStart)} – ${formatFinanceDate(live.periodEnd)}`;
+  }
   if (!row.subscription?.stripe_subscription_id && row.paymentTerms?.current_period_start && row.paymentTerms.current_period_end) {
     return `${formatFinanceDate(row.paymentTerms.current_period_start)} – ${formatFinanceDate(row.paymentTerms.current_period_end)}`;
   }
@@ -1110,7 +1118,7 @@ function financeCurrentPeriodLabel(row: FinanceEnrollmentRow) {
 
 
 
-function financeNextBillingLabel(row: FinanceEnrollmentRow) {
+function financeNextBillingLabel(row: FinanceEnrollmentRow, standing?: PaymentStanding | null) {
   const subscription = row.subscription;
   if (row.paymentTerms && !["monthly", "annual"].includes(row.paymentTerms.payment_type)) {
     return row.paymentTerms.payment_type === "pay_in_full" ? "Paid once" : "—";
@@ -1124,10 +1132,12 @@ function financeNextBillingLabel(row: FinanceEnrollmentRow) {
   if (subscription.payment_paused) {
     return subscription.payment_paused_until ? `Resumes ${formatFinanceShortDate(subscription.payment_paused_until)}` : "Paused indefinitely";
   }
-  if (!subscription.current_period_end) {
+  const live = standing?.subscription;
+  const periodEnd = live?.id === subscription.stripe_subscription_id ? live?.periodEnd : subscription.current_period_end;
+  if (!periodEnd) {
     return "—";
   }
-  return subscription.cancel_at_period_end ? `Ends on ${formatFinanceShortDate(subscription.current_period_end)}` : `Next billing: ${formatFinanceShortDate(subscription.current_period_end)}`;
+  return subscription.cancel_at_period_end ? `Ends on ${formatFinanceShortDate(periodEnd)}` : `Next billing: ${formatFinanceShortDate(periodEnd)}`;
 }
 
 

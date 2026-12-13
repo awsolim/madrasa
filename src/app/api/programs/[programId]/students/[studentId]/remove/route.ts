@@ -1,63 +1,92 @@
+import { createHash } from "node:crypto";
 import { requireProgramEnrollmentAccess } from "@/lib/programs/auth";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
-import { isActiveStripeSubscriptionStatus } from "@/lib/stripe/subscriptions";
+import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
+import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
+import { loadPaymentStanding } from "@/lib/finance/payment-standing";
+import { logServerError } from "@/lib/monitoring/log-error";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
+const headers = { "Cache-Control": "private, no-store" };
+const idOf = (value: string | { id: string } | null) => typeof value === "string" ? value : value?.id;
 
 export async function POST(request: Request, { params }: { params: Promise<{ programId: string; studentId: string }> }) {
   const { programId, studentId } = await params;
-  const authorization = request.headers.get("authorization") ?? "";
-  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!token) return Response.json({ error: "Log in required." }, { status: 401 });
-
-  const supabase = createSupabaseServiceClient();
-  const { data: userData, error: userError } = await supabase.auth.getUser(token);
-  const user = userData.user;
-  if (userError || !user) return Response.json({ error: "Log in required." }, { status: 401 });
-
-  const access = await requireProgramEnrollmentAccess(supabase, programId, user.id);
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-
-  const body = (await request.json().catch(() => ({}))) as { message?: string };
-  const [{ data: program }, { data: enrollment }, { data: subscriptions }, { data: student }, { data: actor }] = await Promise.all([
-    supabase.from("programs").select("id, mosque_id, title").eq("id", programId).maybeSingle(),
-    supabase.from("enrollments").select("id, status").eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
-    supabase.from("program_subscriptions").select("status, payment_paused, payment_waived").eq("program_id", programId).eq("student_profile_id", studentId),
-    supabase.from("profiles").select("full_name").eq("id", studentId).maybeSingle(),
-    supabase.from("profiles").select("full_name, email").eq("id", user.id).maybeSingle(),
-  ]);
-  if (!program || !enrollment) return Response.json({ error: "Student enrollment was not found." }, { status: 404 });
-  if ((subscriptions ?? []).some((row) => !row.payment_paused && !row.payment_waived && isActiveStripeSubscriptionStatus(row.status))) {
-    return Response.json({ error: "End this student's active subscription before removing them from class." }, { status: 409 });
+  const token = request.headers.get("authorization")?.replace(/^Bearer /, "");
+  if (!token) return Response.json({ error: "Sign in required." }, { status: 401, headers });
+  const db = createSupabaseServiceClient();
+  try {
+    const { data: { user }, error: authError } = await db.auth.getUser(token);
+    if (authError || !user) return Response.json({ error: "Sign in required." }, { status: 401, headers });
+    const access = await requireProgramEnrollmentAccess(db, programId, user.id);
+    if (!access.ok) return Response.json({ error: access.error }, { status: access.status, headers });
+    const body = await request.json() as { action?: string; confirmed?: boolean; previewKey?: string; message?: string };
+    if (!body || !["preview", "confirm"].includes(body.action ?? "")) return Response.json({ error: "Review the enrollment before confirming." }, { status: 400, headers });
+    const [programResult, enrollmentResult, subscriptionResult, termsResult, requestResult, financeResult] = await Promise.all([
+      db.from("programs").select("id,title,publication_status,lifecycle_operation_id").eq("id", programId).maybeSingle(),
+      db.from("enrollments").select("id,status").eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
+      db.from("program_subscriptions").select("*").eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
+      db.from("program_payment_terms").select("stripe_subscription_id,stripe_checkout_session_id,status").eq("program_id", programId).eq("student_profile_id", studentId).limit(11),
+      db.from("enrollment_requests").select("payment_terms_id").eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
+      db.rpc("can_manage_program_finances", { check_program_id: programId, check_profile_id: user.id }),
+    ]);
+    if ([programResult,enrollmentResult,subscriptionResult,termsResult,requestResult,financeResult].some(result => result.error)) throw new Error("The enrollment and billing records could not be verified. Nothing was changed.");
+    if (!termsResult.data) throw new Error("Billing history could not be loaded.");
+    const program = programResult.data, enrollment = enrollmentResult.data, local = subscriptionResult.data;
+    if (!program || !enrollment) return Response.json({ error: "Student enrollment not found." }, { status: 404, headers });
+    if (program.publication_status === "archived" || program.lifecycle_operation_id) return Response.json({ error: "This class is not available for enrollment changes." }, { status: 409, headers });
+    if (!isCurrentEnrollmentStatus(enrollment.status)) return Response.json({ ended: true }, { headers });
+    const ids = [...new Set([local?.stripe_subscription_id, ...termsResult.data.map(t => t.stripe_subscription_id)].filter((id): id is string => Boolean(id)))];
+    const checkoutIds = [...new Set([...(local?.status === "checkout_started" ? [local.stripe_checkout_session_id] : []), ...termsResult.data.filter(t => ["payment_required","checkout_pending"].includes(t.status)).map(t => t.stripe_checkout_session_id)].filter((id): id is string => Boolean(id)))];
+    if (ids.length > 10 || termsResult.data.length > 10) throw new Error("Billing history needs individual review before ending enrollment.");
+    if (shouldUseStripeConnect() && (ids.length || checkoutIds.length) && !local?.stripe_account_id) throw new Error("The billing account could not be verified.");
+    const options = { ...(shouldUseStripeConnect() && local?.stripe_account_id ? { stripeAccount: local.stripe_account_id } : {}), timeout: 8000, maxNetworkRetries: 0 };
+    const stripe = ids.length || checkoutIds.length ? getStripe() : null;
+    const subscriptions = await Promise.all(ids.map(async id => {
+      const sub = await stripe!.subscriptions.retrieve(id, {}, options);
+      const ownsCurrent = id === local?.stripe_subscription_id && idOf(sub.customer) === local.stripe_customer_id;
+      const ownsHistory = sub.metadata.program_id === programId && sub.metadata.student_profile_id === studentId;
+      if (!ownsCurrent && !ownsHistory) throw new Error("A subscription's ownership needs review. Nothing was changed.");
+      return sub;
+    }));
+    const checkouts = await Promise.all(checkoutIds.map(async id => {
+      const checkout = await stripe!.checkout.sessions.retrieve(id, {}, options);
+      if (checkout.metadata?.program_id !== programId || checkout.metadata.student_profile_id !== studentId) throw new Error("A pending checkout needs ownership review.");
+      if (checkout.status === "complete") throw new Error("A checkout was just completed. Refresh the student record before ending enrollment.");
+      return checkout;
+    }));
+    let balanceCents: number | null = null;
+    if (financeResult.data && ids.length) {
+      const loaded = await loadPaymentStanding(db, programId, studentId, undefined, false);
+      if (loaded.check && loaded.check.group !== "review") balanceCents = loaded.check.bills.reduce((sum,bill) => sum + bill.amountCents, 0);
+    } else if (financeResult.data && !ids.length) balanceCents = 0;
+    const previewKey = createHash("sha256").update(JSON.stringify([enrollment.id,enrollment.status,local?.stripe_subscription_id,local?.payment_terms_id,requestResult.data?.payment_terms_id,
+      subscriptions.map(sub=>[sub.id,sub.status,sub.cancel_at_period_end]).sort(),checkouts.map(session=>[session.id,session.status]).sort(),balanceCents])).digest("hex");
+    if (body.action === "preview") return Response.json({ previewKey, balanceCents, stopsBilling: subscriptions.some(sub => !["canceled","incomplete_expired"].includes(sub.status)) }, { headers });
+    if (!body.confirmed || body.previewKey !== previewKey) return Response.json({ error: "The enrollment or balance changed. Review it again before confirming." }, { status: 409, headers });
+    if (body.message !== undefined && (typeof body.message !== "string" || body.message.length > 1000)) return Response.json({ error: "The message is too long." }, { status: 400, headers });
+    const args = { p_program_id: programId, p_student_id: studentId, p_actor_id: user.id, p_enrollment_id: enrollment.id,
+      p_subscription_id: local?.stripe_subscription_id ?? null, p_terms_id: local?.payment_terms_id ?? null, p_request_terms_id: requestResult.data?.payment_terms_id ?? null,
+      p_cancelled_ids: ids, p_checkout_ids: checkoutIds, p_message: body.message?.trim() || `Your enrollment in ${program.title} has ended. Future billing has stopped. Existing unpaid balances remain payable.` };
+    const preflight = await db.rpc("finish_student_enrollment", { ...args, p_apply: false });
+    if (preflight.error) throw new Error(preflight.error.message);
+    if (!preflight.data) {
+      for (const checkout of checkouts) if (checkout.status === "open") {
+        const expired = await stripe!.checkout.sessions.expire(checkout.id, {}, options);
+        if (expired.status !== "expired") throw new Error("Checkout closure is still being confirmed. Recheck enrollment before continuing.");
+      }
+      for (const sub of subscriptions) if (!["canceled","incomplete_expired"].includes(sub.status)) {
+        const ended = await stripe!.subscriptions.cancel(sub.id, { invoice_now: false, prorate: false }, { ...options, idempotencyKey: `end-enrollment:${enrollment.id}:${sub.id}` });
+        if (ended.status !== "canceled") throw new Error("Billing cancellation is still being confirmed. Recheck before continuing.");
+      }
+      const saved = await db.rpc("finish_student_enrollment", { ...args, p_apply: true });
+      if (saved.error || !saved.data) throw new Error("Billing was stopped, but the enrollment update needs confirmation. Reopen this action to finish; do not start another subscription.");
+    }
+    return Response.json({ ended: true }, { headers });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not end enrollment. Reopen the action to check its status.";
+    await logServerError(db, { source: "programs.students.end-enrollment", message, context: { programId, studentId } });
+    return Response.json({ error: message }, { status: 503, headers });
   }
-
-  const { data: link } = await supabase.from("parent_child_links").select("parent_profile_id").eq("child_profile_id", studentId).eq("mosque_id", program.mosque_id).maybeSingle();
-  const now = new Date().toISOString();
-  const message = body.message?.trim() || `You were removed from ${program.title}.`;
-  const { error: updateError } = await supabase.from("enrollments").update({ status: "kicked" }).eq("id", enrollment.id);
-  if (updateError) return Response.json({ error: updateError.message }, { status: 500 });
-
-  const { error: noticeError } = await supabase.from("enrollment_requests").upsert({
-    mosque_id: program.mosque_id,
-    program_id: programId,
-    student_profile_id: studentId,
-    parent_profile_id: link?.parent_profile_id ?? null,
-    status: "cancelled",
-    reviewed_by: user.id,
-    reviewed_at: now,
-    review_note: message,
-    student_dismissed_at: null,
-  }, { onConflict: "program_id,student_profile_id" });
-  if (noticeError) return Response.json({ error: noticeError.message }, { status: 500 });
-
-  const actorName = actor?.full_name?.trim() || actor?.email?.trim() || "Staff member";
-  await supabase.from("program_finance_audit_events").insert({
-    program_id: programId,
-    student_profile_id: studentId,
-    actor_profile_id: user.id,
-    event_type: "student_removed",
-    summary: `${actorName} removed ${student?.full_name || "Student"} from ${program.title}.`,
-    metadata: { message },
-  });
-  return Response.json({ ok: true });
 }

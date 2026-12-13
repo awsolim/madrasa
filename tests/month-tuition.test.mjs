@@ -22,7 +22,7 @@ test('pending registration can waive an earlier month without waiving later tuit
  assert.throws(()=>opening.parseOpeningTuition({...p,monthAmounts:{'2026-10':0}}));
 });
 
-function harness({paid=2000,total=2000,remaining=0,source='subscription',processing=false,customerBalance=0,refund=false}={}){
+function harness({paid=2000,total=2000,remaining=0,source='subscription',processing=false,customerBalance=0,refund=false,earlier=null,currentStart=start}={}){
  const calls=[],writes=[],records=[];
  const invoice={id:'original',status:remaining?'open':'paid',total,amount_paid:paid,amount_remaining:remaining,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,currency:'cad',metadata:{},customer:'cus',parent:{subscription_details:{subscription:'sub'}},lines:{has_more:false,data:[{amount:total,parent:{type:'subscription_item_details'},period:{start,end}}]},status_transitions:{paid_at:paid?start+86400:null}};
  const invoices=[invoice],notes=[];
@@ -31,17 +31,17 @@ function harness({paid=2000,total=2000,remaining=0,source='subscription',process
  const local={stripe_subscription_id:source==='registration'?null:'sub',stripe_customer_id:'cus',stripe_account_id:'acct',payment_type:'monthly',amount_cents:10000,enrollment_request_id:'request',payment_terms_id:'terms'};
  const db={rpc:async(name,args)=>{calls.push(['rpc',name,args]);if(name==='set_registration_month_tuition')terms.opening_tuition=args.p_opening;return{data:true,error:null}},from(table){
   let update=null;return{select(){return this},eq(){return this},not(){return this},order(){return this},
-   async limit(){return{data:table==='program_cycle_adjustments'?records:table==='program_payment_terms'?[terms]:[],error:null}},
+   async limit(){return{data:table==='program_cycle_adjustments'?records:table==='program_payment_terms'?[terms,...(earlier?[{stripe_subscription_id:'old'}]:[])]:[],error:null}},
    update(value){update=value;writes.push(value);return this},
    async maybeSingle(){return{data:table==='program_subscriptions'?local:table==='enrollment_requests'?request:table==='program_payment_terms'?terms:null,error:null}},
    async single(){return{data:table==='programs'?{id:'class',mosque_id:'masjid',title:'Quran',monthly_billing_anchor:'first_of_month',schedule_timezone:'UTC',lifecycle_status:'active'}:table==='profiles'?{full_name:'Child'}:table==='mosques'?{stripe_account_id:'acct'}:terms,error:null}},
    then(resolve){return Promise.resolve({error:null,data:update}).then(resolve)},
   }}
  };
- const stripe={subscriptions:{retrieve:async()=>({id:'sub',customer:'cus',start_date:start,metadata:{},items:{has_more:false,data:[{price:{currency:'cad',recurring:{interval:'month'}}}]}})},
+ const stripe={subscriptions:{retrieve:async id=>id==='old'?earlier.subscription:({id:'sub',customer:'cus',start_date:currentStart,metadata:{},items:{has_more:false,data:[{price:{currency:'cad',recurring:{interval:'month'}}}]}})},
   customers:{retrieve:async()=>({id:'cus',balance:customerBalance})},
   invoicePayments:{list:async({status})=>({has_more:false,data:status==='paid'?[{status:'paid',amount_paid:paid,payment:{type:'payment_intent'}}]:processing?[{payment:{payment_intent:{status:'processing'}}}]:[]})},
-  invoices:{list:async()=>({has_more:false,data:invoices}),retrieve:async id=>invoices.find(i=>i.id===id),
+  invoices:{list:async({subscription})=>subscription==='old'?{has_more:earlier.hasMore??false,data:earlier.invoices}:{has_more:false,data:invoices},retrieve:async id=>invoices.find(i=>i.id===id),
    del:async id=>{calls.push(['delete',id]);invoices.splice(invoices.findIndex(i=>i.id===id),1);return{id,deleted:true}},
    voidInvoice:async id=>{calls.push(['void',id]);const i=invoices.find(i=>i.id===id);i.status='void';return i},
    create:async(params,options)=>{calls.push(['invoice',params,options]);const created={...invoice,id:'additional',metadata:params.metadata,status:'draft',total:0,amount_paid:0,amount_remaining:0,lines:{has_more:false,data:[]}};invoices.push(created);return created},
@@ -85,4 +85,27 @@ test('an unfinished request can be cancelled safely while a received payment can
  const h=harness(),op=await h.prepare(10000);await h.server.applyMonthTuitionChange(h.db,op);await h.server.cancelMonthTuitionChange(h.db,op);assert.equal(h.calls.filter(c=>c[0]==='void').length,1);assert.equal(h.writes.at(-1).status,'cancelled');
  const paid=harness(),paidOp=await paid.prepare(10000);await paid.server.applyMonthTuitionChange(paid.db,paidOp);paid.invoices[1].amount_paid=8000;paid.invoices[1].amount_remaining=0;paid.invoices[1].status='paid';
  await assert.rejects(paid.server.cancelMonthTuitionChange(paid.db,paidOp),/payment was received/);assert.equal(paid.calls.some(c=>c[0]==='void'),false);
+});
+
+const cancelledAttempt=()=>({subscription:{id:'old',status:'canceled',start_date:start,ended_at:start+3*86400,metadata:{program_id:'class',student_profile_id:'child'}},invoices:[{id:'void_old',status:'void',total:10000,amount_paid:0,amount_remaining:10000,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0}]});
+test('a cancelled replacement with only void unpaid invoices does not block the real December tuition top-up',async()=>{
+ const h=harness({paid:13984,total:13984,earlier:cancelledAttempt(),currentStart:start+10*86400});
+ const op=await h.prepare(20000);assert.equal(op.tuition_change.paidCents,13984);
+ await h.server.applyMonthTuitionChange(h.db,op);
+ assert.equal(h.calls.find(c=>c[0]==='item')[1].amount,6016);
+ assert.equal(h.calls.find(c=>c[0]==='invoice')[1].subscription,'sub');
+ assert.equal(h.calls.some(c=>c[0]==='void'),false);
+});
+test('earlier subscriptions with payments, credits, unpaid debt, missing ownership or overlapping activity still block changes',async()=>{
+ const cases=[
+  old=>{old.invoices[0].status='paid';old.invoices[0].amount_paid=10000;old.invoices[0].amount_remaining=0},
+  old=>{old.invoices[0].status='open'},
+  old=>{old.invoices[0].status='uncollectible'},
+  old=>{old.invoices[0].post_payment_credit_notes_amount=10000},
+  old=>{old.subscription.metadata.student_profile_id='other'},
+  old=>{old.subscription.status='active'},
+  old=>{old.subscription.ended_at=start+20*86400},
+ ];
+ for(const modify of cases){const earlier=cancelledAttempt();modify(earlier);const h=harness({earlier,currentStart:start+10*86400});await assert.rejects(h.prepare(10000),/More than one subscription/);assert.equal(h.calls.some(c=>c[0]==='invoice'),false)}
+ const earlier=cancelledAttempt();earlier.hasMore=true;await assert.rejects(harness({earlier,currentStart:start+10*86400}).prepare(10000),/billing history needs individual review/);
 });

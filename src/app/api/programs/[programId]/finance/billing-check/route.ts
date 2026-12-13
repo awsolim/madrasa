@@ -5,6 +5,7 @@ import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import type { BillingCheck } from "@/lib/finance/billing-check";
 import { billingMonth, mergeBillingMonthChecks, validBillingMonth } from "@/lib/finance/billing-month";
+import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -23,13 +24,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     let body: { month?: unknown };
     try { const text = await request.text(); body = text ? JSON.parse(text) : {}; } catch { return Response.json({ error: "Invalid billing month." }, { status: 400, headers }); }
     if (!body || typeof body !== "object" || Array.isArray(body) || (body.month !== undefined && !validBillingMonth(body.month))) return Response.json({ error: "Invalid billing month." }, { status: 400, headers });
-    const [subscriptionResult, termsResult, programResult, adjustments] = await Promise.all([
+    const [subscriptionResult, termsResult, programResult, adjustments, enrollmentResult] = await Promise.all([
       db.from("program_subscriptions").select("student_profile_id, stripe_subscription_id, stripe_account_id").eq("program_id", programId).limit(501),
       db.from("program_payment_terms").select("student_profile_id, stripe_subscription_id").eq("program_id", programId).limit(5001),
       db.from("programs").select("schedule_timezone").eq("id", programId).maybeSingle(),
       readCycleAdjustments(db, programId),
+      db.from("enrollments").select("student_profile_id,status").eq("program_id", programId).limit(501),
     ]);
-    if (subscriptionResult.error || termsResult.error || programResult.error || !programResult.data) throw new Error("Billing records unavailable.");
+    if (subscriptionResult.error || termsResult.error || programResult.error || enrollmentResult.error || !programResult.data || enrollmentResult.data.length > 500) throw new Error("Billing records unavailable.");
+    const formerIds = new Set(enrollmentResult.data.filter(row => !isCurrentEnrollmentStatus(row.status)).map(row => row.student_profile_id));
     const subscriptions = subscriptionResult.data;
     const timeZone = programResult.data.schedule_timezone || "UTC";
     if (body.month && body.month > billingMonth(Date.now(), timeZone)) return Response.json({ error: "Choose this month or an earlier month." }, { status: 400, headers });
@@ -54,7 +57,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
         let check: BillingCheck;
         try {
           if (shouldUseStripeConnect() && !row.stripe_account_id) throw new Error("Missing merchant account for historical subscription.");
-          check = await checkStripeBilling(stripe!, row.stripe_subscription_id!, shouldUseStripeConnect() && row.stripe_account_id ? { stripeAccount: row.stripe_account_id } : undefined, deadline, body.month ? { value: body.month as string, timeZone } : undefined, undefined, adjustments);
+          check = await checkStripeBilling(stripe!, row.stripe_subscription_id!, shouldUseStripeConnect() && row.stripe_account_id ? { stripeAccount: row.stripe_account_id } : undefined, deadline, body.month && !formerIds.has(row.student_profile_id!) ? { value: body.month as string, timeZone } : undefined, undefined, adjustments);
         } catch {
           check = { group: "review", label: "Could not verify", explanation: "Stripe could not be checked. Refresh before treating this student as in order.", bills: [], checkedAt: new Date().toISOString() };
         }

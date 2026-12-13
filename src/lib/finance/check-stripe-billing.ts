@@ -2,7 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { checkSubscriptionBilling, type BillingCheck, type InvoiceEvidence } from "@/lib/finance/billing-check";
 import { checkSubscriptionBillingMonth } from "@/lib/finance/billing-month";
-import { invoiceBillingCoverage } from "@/lib/finance/invoice-coverage";
+import { invoiceBillingCoverage, subscriptionBillingPeriod } from "@/lib/finance/invoice-coverage";
 import { readCycleAdjustments } from "@/lib/finance/cycle-adjustment-server";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { billingMonth } from "@/lib/finance/billing-month";
@@ -75,7 +75,7 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
   }
   const evidence = {
     status: subscription.status, paused: Boolean(subscription.pause_collection), cancelAtPeriodEnd: subscription.cancel_at_period_end,
-    periodStart: item?.current_period_start ?? null, periodEnd: item?.current_period_end ?? null,
+    periodStart: subscriptionBillingPeriod(subscription).start, periodEnd: subscriptionBillingPeriod(subscription).end,
     interval: item?.price.recurring?.interval,
     firstChargeAt: Number.isFinite(firstCharge) ? firstCharge : subscription.billing_cycle_anchor > now ? subscription.billing_cycle_anchor : null,
     startedAt: openingMonths?.[0]?.start ?? subscription.start_date,

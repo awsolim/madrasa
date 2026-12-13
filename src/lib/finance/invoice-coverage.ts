@@ -3,6 +3,23 @@ import { readOpeningTuitionMetadata, type OpeningTuitionMonth } from "./opening-
 
 type InvoiceCoverage = { periods: Array<{ start: number; end: number }>; complete: boolean; openingAllocations?: OpeningTuitionMonth[] };
 
+/** The zero-price bridge item has a natural month end, but its phase ends sooner. */
+export function subscriptionBillingPeriod(subscription: Stripe.Subscription) {
+  const item = subscription.items.data[0];
+  const period = { start: item?.current_period_start ?? null, end: item?.current_period_end ?? null };
+  const metadata = subscription.metadata;
+  const bridgeStart = Number(metadata?.calendar_alignment_bridge_start);
+  const bridgeEnd = Number(metadata?.calendar_alignment_bridge_end);
+  if (subscription.schedule && subscription.items.data.length === 1 && !subscription.items.has_more
+    && metadata?.calendar_alignment === "v1" && metadata.calendar_alignment_phase === "bridge"
+    && item.price.unit_amount === 0 && item.price.recurring?.interval === "month"
+    && period.start === bridgeStart && Number.isSafeInteger(bridgeEnd) && bridgeEnd > bridgeStart
+    && period.end !== null && bridgeEnd < period.end && bridgeEnd - bridgeStart < 32 * 86400) {
+    return { start: bridgeStart, end: bridgeEnd };
+  }
+  return period;
+}
+
 /** The bridge's positive one-off line carries its exact, shorter tuition dates. */
 export function invoiceBillingCoverage(invoice: Stripe.Invoice): InvoiceCoverage {
   if (invoice.metadata?.month_tuition_change_id) {
