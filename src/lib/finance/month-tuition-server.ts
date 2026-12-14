@@ -185,8 +185,12 @@ export async function applyMonthTuitionChange(db: DB, record: CycleAdjustmentRec
       if (current.fingerprint !== change.fingerprint) throw new Error("Payments changed. Recheck this change before another payment request is created.");
       const customer = await stripe.customers.retrieve(change.customerId!, {}, options);
       if (customer.deleted || customer.balance !== 0) throw new Error("A credit balance needs review before creating an additional tuition bill.");
+      // Stripe forbids pending_invoice_items_behavior together with subscription.
+      // Do not mix pending charges into this exact tuition balance.
+      const pending = await stripe.invoiceItems.list({ customer: change.customerId!, pending: true, limit: 1 }, options);
+      if (pending.data.length || pending.has_more) throw new Error("Pending invoice items need review before creating an additional tuition bill.");
       invoice = await stripe.invoices.create({ customer: change.customerId!, subscription: change.subscriptionId!, collection_method: "send_invoice", days_until_due: 0,
-        auto_advance: false, pending_invoice_items_behavior: "exclude", discounts: [],
+        auto_advance: false, discounts: [],
         description: `${change.studentName} · ${change.programTitle} · ${new Date(`${change.month}-15T12:00:00Z`).toLocaleDateString("en-CA", { timeZone: "UTC", month: "long", year: "numeric" })} tuition`,
         metadata: { month_tuition_change_id: record.id, program_id: record.program_id, student_profile_id: record.student_profile_id, tuition_month: change.month, tuition_start: String(Date.parse(record.period_start)/1000), tuition_end: String(Date.parse(record.period_end)/1000) },
       }, key("invoice"));

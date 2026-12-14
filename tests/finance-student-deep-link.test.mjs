@@ -45,3 +45,8 @@ test('opening a file from Billing closes locally without leaving the billing lis
  assert.ok(h.drawer(h.render()));h.drawer(h.render()).props.onClose();h.render();h.flush();
  assert.equal(h.drawer(h.render()),undefined);assert.equal(h.calls.length,0);
 });
+test('failed-payment links select the bill and clear its focus when closed directly',()=>{
+ const h=harness({previous:null,query:'studentId=student&invoiceId=in_failed&financeEventId=event&view=overview'});h.render();h.flush();
+ const drawer=h.drawer(h.render());assert.equal(drawer.props.initialTab,'finances');assert.equal(drawer.props.focusInvoiceId,'in_failed');assert.equal(drawer.props.financeEventId,'event');
+ drawer.props.onClose();assert.equal(h.calls[0][1],'/m/demo/admin/programs/class/finances?view=overview');
+});

@@ -320,6 +320,8 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
           program={program}
           billingCheck={detailsBillingCheck}
           initialTab={searchParams.get("from") === "students" ? "overview" : "finances"}
+          focusInvoiceId={searchParams.get("invoiceId")}
+          financeEventId={searchParams.get("financeEventId")}
           childDialogOpen={Boolean(actionTarget || removeTarget)}
           onClose={() => {
             setDetailsTarget(null);
@@ -335,6 +337,8 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
             if (searchParams.has("studentId")) {
               const nextParams = new URLSearchParams(searchParams.toString());
               nextParams.delete("studentId");
+              nextParams.delete("invoiceId");
+              nextParams.delete("financeEventId");
               const query = nextParams.toString();
               router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
             }

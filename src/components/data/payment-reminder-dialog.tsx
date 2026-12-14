@@ -14,8 +14,8 @@ export async function paymentReminderRequest<T>(programId: string, endpoint: "pa
   return result;
 }
 
-export function PaymentReminderDialog({ programId, studentIds, requestIds = [], month, timeZone, onClose, onSent }: {
-  programId: string; studentIds: string[]; requestIds?: string[]; month?: string; timeZone: string; onClose: () => void; onSent: (message: string) => void;
+export function PaymentReminderDialog({ programId, studentIds, requestIds = [], month, invoiceId, timeZone, onClose, onSent }: {
+  programId: string; studentIds: string[]; requestIds?: string[]; month?: string; invoiceId?: string; timeZone: string; onClose: () => void; onSent: (message: string) => void;
 }) {
   const [entries, setEntries] = useState<PaymentReminder[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -49,10 +49,11 @@ export function PaymentReminderDialog({ programId, studentIds, requestIds = [], 
       return result;
     }
     void preview().then(result => {
-      if (!cancelled) { setEntries(result.entries); setSelected(result.entries.filter(e => e.eligible).map(e => e.invoiceId)); setWarnings(result.warnings); }
+      const entries = invoiceId ? result.entries.filter(e => e.invoiceId === invoiceId) : result.entries;
+      if (!cancelled) { setEntries(entries); setSelected(entries.filter(e => e.eligible).map(e => e.invoiceId)); setWarnings(result.warnings); }
     }).catch(error => { if (!cancelled) setError(error.message); });
     return () => { cancelled = true; };
-  }, [programId, idsKey, requestIdsKey, month]);
+  }, [programId, idsKey, requestIdsKey, month, invoiceId]);
   const stamp = (value: string) => new Date(value).toLocaleString("en-CA", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   async function send() {
     if (busy || !entries || finished) return;
@@ -73,7 +74,7 @@ export function PaymentReminderDialog({ programId, studentIds, requestIds = [], 
   }
   return createPortal(<div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-black/35 p-4" onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="reminder-title" className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white text-[#26323A] outline-none">
-      <div className="border-b border-[#E3E8E6] px-5 py-4"><h2 id="reminder-title" className="text-lg font-semibold">Send payment reminders</h2><p className="mt-1 text-sm text-[#657178]">Review before sending. Separate emails for unpaid invoices and incomplete enrollment. One reminder per invoice or application every 24 hours.</p></div>
+      <div className="border-b border-[#E3E8E6] px-5 py-4"><h2 id="reminder-title" className="text-lg font-semibold">{invoiceId ? "Send payment reminder" : "Send payment reminders"}</h2><p className="mt-1 text-sm text-[#657178]">{invoiceId ? "Review the email. Includes a direct payment link. One reminder per bill every 24 hours." : "Review before sending. Separate emails for unpaid invoices and incomplete enrollment. One reminder per invoice or application every 24 hours."}</p></div>
       <div className="min-h-0 overflow-y-auto px-5 py-2">
         {!entries && !error ? <p role="status" className="py-8 text-center">Checking payments and enrollment…</p> : null}
         {entries?.map((entry, index) => <div key={entry.invoiceId} className="border-b border-[#E3E8E6] py-4 last:border-0">

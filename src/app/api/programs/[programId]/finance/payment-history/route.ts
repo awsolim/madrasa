@@ -39,7 +39,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     const [paymentsResult, refundEventsResult] = await Promise.all([
       supabase
         .from("program_payments")
-        .select("id, amount_cents, currency, paid_at, receipt_url")
+        .select("id, amount_cents, currency, paid_at, receipt_url, stripe_invoice_id")
         .eq("program_id", programId)
         .eq("student_profile_id", body.studentProfileId)
         .order("paid_at", { ascending: false })
@@ -66,6 +66,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     return Response.json({
       charges: (payments ?? []).map((payment) => ({
         id: payment.id,
+        stripeInvoiceId: payment.stripe_invoice_id,
         amountCents: payment.amount_cents,
         currency: payment.currency,
         createdAt: payment.paid_at,

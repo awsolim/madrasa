@@ -1,5 +1,6 @@
 "use client";
 import { instructorDepartureLabel } from "@/lib/programs/instructor-history";
+import { currentBillingFailures, type BillingNotification } from "@/lib/notifications/billing";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -76,6 +77,7 @@ type AnnouncementWithContext = Database["public"]["Tables"]["program_announcemen
 type TeacherInboxTab = "requests" | "other";
 type TeacherInboxSortMode = "newest" | "unread";
 type TeacherInboxMessageItem =
+  | { id: string; key: string; kind: "payment"; title: string; subtitle: string; meta: string; createdAt: string; unread: boolean; requiresAction: false; notification: BillingNotification }
   | {
       id: string;
       key: string;
@@ -335,6 +337,7 @@ function TeacherInboxMessageDrawer({
 }
 
 type TeacherInboxSnapshot = {
+  billingNotifications: BillingNotification[];
   currentUserId: string | null;
   seenRequestIds: Set<string>;
   dismissedNotificationIds: Set<string>;
@@ -352,6 +355,7 @@ type TeacherInboxSnapshot = {
 };
 
 const emptyTeacherInboxSnapshot: TeacherInboxSnapshot = {
+  billingNotifications: [],
   currentUserId: null,
   seenRequestIds: new Set(),
   dismissedNotificationIds: new Set(),
@@ -435,6 +439,13 @@ export async function fetchTeacherInboxSnapshot(slug: string, selectedProgramId 
   }
 
   const announcementRows = snapshot.announcements ?? [];
+  // RLS limits these operational records to finance-authorized staff. Keep the
+  // latest notification per invoice so automatic retries do not flood the inbox.
+  const billingResult = await supabase.from("program_finance_audit_events")
+    .select("id,program_id,student_profile_id,summary,created_at,metadata,event_type")
+    .in("program_id", teacherPrograms.map(p => p.id)).in("event_type", ["payment_failed", "invoice_paid"])
+    .order("created_at", { ascending: false }).limit(200);
+  const billingNotifications = currentBillingFailures(billingResult.data ?? []);
   const permittedInstructorProgramIds = (applicationAssignments ?? [])
     .filter((assignment) => assignment.can_view_applications || assignment.can_decide_applications)
     .map((assignment) => assignment.program_id)
@@ -497,6 +508,7 @@ export async function fetchTeacherInboxSnapshot(slug: string, selectedProgramId 
 
   return {
     currentUserId: userId,
+    billingNotifications,
     seenRequestIds: initialSeenIds,
     dismissedNotificationIds: initialDismissedIds,
     programs: teacherPrograms,
@@ -545,6 +557,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
   const [requests, setRequests] = useState<RequestWithContext[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequestWithContext[]>([]);
   const [instructorNotifications, setInstructorNotifications] = useState<InstructorLifecycleNotification[]>([]);
+  const [billingNotifications, setBillingNotifications] = useState<BillingNotification[]>([]);
   const [trackSwitchRequests, setTrackSwitchRequests] = useState<ProgramTrackSwitchRequestWithContext[]>([]);
   const [switchRequestBusyId, setSwitchRequestBusyId] = useState<string | null>(null);
   const initialTeacherInboxTab = searchParams.get("tab");
@@ -607,6 +620,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
     setRequests(inboxSnapshot.requests);
     setWithdrawals(inboxSnapshot.withdrawals);
     setInstructorNotifications(inboxSnapshot.instructorNotifications);
+    setBillingNotifications(inboxSnapshot.billingNotifications ?? []);
     setError(inboxSnapshot.error);
     setLoading(false);
   }, [inboxSnapshot]);
@@ -881,6 +895,11 @@ export function TeacherInboxData({ slug }: { slug: string }) {
     }),
   );
   const otherInboxItems = sortInboxItems([
+    ...billingNotifications.filter(event => !dismissedNotificationIds.has(`billing:${event.id}`)).map(event => ({
+      id: event.id, key: `billing:${event.id}`, kind: "payment" as const, title: "Payment failed",
+      subtitle: event.summary, meta: `${programs.find(p => p.id === event.program_id)?.title || "Class"} · ${timeAgo(event.created_at)}`,
+      createdAt: event.created_at, unread: !seenRequestIds.has(`billing:${event.id}`), requiresAction: false as const, notification: event,
+    })),
     ...withdrawals.map((request) => {
       const key = studentWithdrawalNotificationKey(request);
       return {
@@ -968,6 +987,11 @@ export function TeacherInboxData({ slug }: { slug: string }) {
     // Read/unread is separate from "requires action": opening marks the item read, while the
     // pending underlying request keeps the row active and keeps the nav/home attention state.
     markSeenOptimistically([item.key]);
+    if (item.kind === "payment") {
+      const event = item.notification;
+      router.push(`/m/${slug}/teacher/classes/${event.program_id}/finances?studentId=${encodeURIComponent(event.student_profile_id!)}&financeEventId=${encodeURIComponent(event.id)}`);
+      return;
+    }
     if (item.kind === "application") {
       window.dispatchEvent(new CustomEvent("tareeqah:nav-preview", { detail: { fromPath: pathname, kind: "subpage" } }));
       setReviewTarget({ programId: item.request.program_id, requestId: item.request.id });

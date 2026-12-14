@@ -22,7 +22,7 @@ test('pending registration can waive an earlier month without waiving later tuit
  assert.throws(()=>opening.parseOpeningTuition({...p,monthAmounts:{'2026-10':0}}));
 });
 
-function harness({paid=2000,total=2000,remaining=0,source='subscription',processing=false,customerBalance=0,refund=false,earlier=null,currentStart=start}={}){
+function harness({paid=2000,total=2000,remaining=0,source='subscription',processing=false,customerBalance=0,refund=false,earlier=null,currentStart=start,pendingItems=false}={}){
  const calls=[],writes=[],records=[];
  const invoice={id:'original',status:remaining?'open':'paid',total,amount_paid:paid,amount_remaining:remaining,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,currency:'cad',metadata:{},customer:'cus',parent:{subscription_details:{subscription:'sub'}},lines:{has_more:false,data:[{amount:total,parent:{type:'subscription_item_details'},period:{start,end}}]},status_transitions:{paid_at:paid?start+86400:null}};
  const invoices=[invoice],notes=[];
@@ -44,9 +44,9 @@ function harness({paid=2000,total=2000,remaining=0,source='subscription',process
   invoices:{list:async({subscription})=>subscription==='old'?{has_more:earlier.hasMore??false,data:earlier.invoices}:{has_more:false,data:invoices},retrieve:async id=>invoices.find(i=>i.id===id),
    del:async id=>{calls.push(['delete',id]);invoices.splice(invoices.findIndex(i=>i.id===id),1);return{id,deleted:true}},
    voidInvoice:async id=>{calls.push(['void',id]);const i=invoices.find(i=>i.id===id);i.status='void';return i},
-   create:async(params,options)=>{calls.push(['invoice',params,options]);const created={...invoice,id:'additional',metadata:params.metadata,status:'draft',total:0,amount_paid:0,amount_remaining:0,lines:{has_more:false,data:[]}};invoices.push(created);return created},
+   create:async(params,options)=>{if(params.subscription&&'pending_invoice_items_behavior' in params)throw Error('Incompatible Stripe invoice parameters');calls.push(['invoice',params,options]);const created={...invoice,id:'additional',metadata:params.metadata,status:'draft',total:0,amount_paid:0,amount_remaining:0,lines:{has_more:false,data:[]}};invoices.push(created);return created},
    finalizeInvoice:async(id,params,options)=>{calls.push(['finalize',params,options]);const i=invoices.find(i=>i.id===id);i.status='open';i.amount_remaining=i.total;return i}},
-  invoiceItems:{create:async(params,options)=>{calls.push(['item',params,options]);const i=invoices.find(i=>i.id===params.invoice);i.total=params.amount;i.lines.data=[{amount:params.amount,metadata:params.metadata,parent:{type:'invoice_item_details'},period:params.period}];return{id:'ii'}}},
+  invoiceItems:{list:async()=>({data:pendingItems?[{id:'pending'}]:[],has_more:false}),create:async(params,options)=>{calls.push(['item',params,options]);const i=invoices.find(i=>i.id===params.invoice);i.total=params.amount;i.lines.data=[{amount:params.amount,metadata:params.metadata,parent:{type:'invoice_item_details'},period:params.period}];return{id:'ii'}}},
   creditNotes:{list:async({invoice:id})=>({has_more:false,data:notes.filter(n=>n.invoice===id)}),create:async(params,options)=>{calls.push(['credit',params,options]);const i=invoices.find(i=>i.id===params.invoice);i.amount_remaining-=params.amount;i.pre_payment_credit_notes_amount+=params.amount;if(!i.amount_remaining)i.status='paid';const note={id:'cn',invoice:i.id,status:'issued',amount:params.amount,post_payment_amount:0,metadata:params.metadata};notes.push(note);return note}},
  };
  const server=monthServer(stripe,{expire:async()=>{calls.push(['expire']);return'quote'},refund:{charge:{amount_refunded:refund?100:0,disputed:false}}});
@@ -64,6 +64,11 @@ test('an unpaid full month can be waived without refunding, charging a card or c
  const h=harness({paid:0,total:10000,remaining:10000}),op=await h.prepare(0);await h.server.applyMonthTuitionChange(h.db,op);
  const credit=h.calls.find(c=>c[0]==='credit');assert.equal(credit[1].amount,10000);for(const field of ['credit_amount','refund_amount','out_of_band_amount'])assert.equal(credit[1][field],0);
  assert.equal(h.invoice.amount_remaining,0);assert.equal(h.invoice.status,'paid');assert.equal(h.calls.filter(c=>c[0]==='invoice').length,0);
+});
+test('pending charges block an additional tuition invoice before anything is created',async()=>{
+ const h=harness({pendingItems:true}),op=await h.prepare(10000);
+ await assert.rejects(h.server.applyMonthTuitionChange(h.db,op),/Pending invoice items/);
+ assert.equal(h.calls.some(c=>c[0]==='invoice'||c[0]==='item'||c[0]==='finalize'),false);
 });
 test('partially paid months receive only the precise unpaid reduction',async()=>{
  const h=harness({paid:2000,total:10000,remaining:8000}),op=await h.prepare(5000);await h.server.applyMonthTuitionChange(h.db,op);assert.equal(h.invoice.amount_remaining,3000);assert.equal(h.invoice.amount_paid,2000);assert.equal(h.calls.find(c=>c[0]==='credit')[1].amount,5000);

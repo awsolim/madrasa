@@ -4,6 +4,7 @@ import { PaymentReminderDialog, paymentReminderRequest } from "@/components/data
 import type { PaymentStanding } from "@/lib/finance/payment-reminder";
 import { PaymentCheckSummary } from "@/components/data/payment-check-summary";
 import { MonthTuitionDialog } from "@/components/data/month-tuition-dialog";
+import { StudentPaymentHistory } from "@/components/data/student-payment-history";
 import { StudentWithdrawalNotice } from "@/components/data/program-withdrawals";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 import { createPortal } from "react-dom";
@@ -15,7 +16,6 @@ import { useEffect, useRef, useState } from "react";
 import { useHideMobileChromeWhileMounted, useModalFocusTrap } from "@/hooks/use-modal-behavior";
 import { friendlyErrorMessage } from "@/lib/errors";
 import { invalidatePrivateSnapshots, invalidateQueryPrefix, loadPrivateSnapshot } from "@/lib/query-cache";
-import { DurableReceiptLink } from "@/components/data/durable-receipt-link";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
@@ -361,6 +361,8 @@ export function FinanceDetailsDrawer({
   billingCheck: initialBillingCheck,
   initialPaymentHistory,
   initialTab = "overview",
+  focusInvoiceId,
+  financeEventId,
   canViewFinances = true,
   canManageEnrollments = true,
   childDialogOpen,
@@ -372,6 +374,8 @@ export function FinanceDetailsDrawer({
   billingCheck?: BillingCheck;
   initialPaymentHistory?: FinanceChargeRow[] | null;
   initialTab?: "overview" | "history" | "finances" | "actions";
+  focusInvoiceId?: string | null;
+  financeEventId?: string | null;
   canViewFinances?: boolean;
   canManageEnrollments?: boolean;
   childDialogOpen: boolean;
@@ -390,6 +394,7 @@ export function FinanceDetailsDrawer({
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [refundManagerOpen, setRefundManagerOpen] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
+  const [reminderInvoiceId, setReminderInvoiceId] = useState<string | null>(null);
   const [adjustmentOpen, setAdjustmentOpen] = useState(false);
   const [paymentActionsOpen, setPaymentActionsOpen] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
@@ -506,7 +511,9 @@ export function FinanceDetailsDrawer({
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
           {canManageEnrollments ? <StudentWithdrawalNotice programId={program.id} studentId={studentProfileId} onNavigate={onClose} /> : null}
           {activeTab === "overview" ? <>
+            <h3 className="text-sm font-semibold">Student information</h3>
             <dl className="grid grid-cols-2 gap-x-5 gap-y-2 rounded-[16px] border border-[#E1E8EC] bg-[#FAFCFC] p-3">
+              <FinanceRecordFact label="Student type" className="col-span-2">{row.student?.account_type === "child" ? "Child student" : row.student?.account_type ? "Adult student" : "Not recorded"}</FinanceRecordFact>
               <FinanceRecordFact label="Age">{displayAge(row.student)}</FinanceRecordFact>
               <FinanceRecordFact label="Gender">{formatStudentDetailGender(row.student?.gender ?? null)}</FinanceRecordFact>
               {row.parent ? <div className="col-span-2 space-y-1 text-sm text-[#52616A]">
@@ -517,11 +524,12 @@ export function FinanceDetailsDrawer({
                 <FinanceRecordFact label="Phone">{row.student?.phone_number || "—"}</FinanceRecordFact>
               </>}
             </dl>
-            {row.parent ? <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-[16px] border border-[#E1E8EC] bg-[#FAFCFC] p-4">
+            {row.parent ? <><h3 className="text-sm font-semibold">Parent information</h3><dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-[16px] border border-[#E1E8EC] bg-[#FAFCFC] p-4">
               <FinanceRecordFact label="Parent">{row.parent.full_name || "—"}</FinanceRecordFact>
               <FinanceRecordFact label="Parent phone">{row.parent.phone_number || "—"}</FinanceRecordFact>
               <FinanceRecordFact label="Parent email" className="col-span-2" valueClassName="break-words">{row.parent.email || "—"}</FinanceRecordFact>
-            </dl> : null}
+            </dl></> : row.student?.account_type === "child" ? <section><h3 className="text-sm font-semibold">Parent information</h3><p className="mt-2 text-sm text-[#845A1E]">No linked parent information available.</p></section> : null}
+            <h3 className="text-sm font-semibold">Enrollment information</h3>
             <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-[16px] border border-[#E1E8EC] bg-[#FAFCFC] p-4">
               <FinanceRecordFact label="Class">{program.title}</FinanceRecordFact>
               <FinanceRecordFact label="Track">{trackNames.length ? trackNames.join(", ") : "General"}</FinanceRecordFact>
@@ -557,34 +565,8 @@ export function FinanceDetailsDrawer({
               <FinanceRecordFact label="Next billing">{!standingLoaded ? "Checking…" : standingError ? "Not verified" : financeNextBillingLabel(row, standing)}</FinanceRecordFact>
               <FinanceRecordFact label="Checkout">{checkoutLinkStatus}</FinanceRecordFact>
             </dl>
-            <PaymentCheckSummary standing={standing} loading={!standingLoaded} error={standingError} timeZone={timeZone} onRefresh={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} />
-            <section className="space-y-2">
-            <h3 className="text-sm font-semibold text-[#26323A]">Payment History</h3>
-            {historyLoading ? (
-              <div className="rounded-[14px] border border-dashed border-[#D6DCE0] bg-[#F8FAFB] p-3 text-sm font-semibold text-[#6B747B]">Loading payment history...</div>
-            ) : historyError ? (
-              <div className="rounded-[14px] border border-dashed border-[#D6DCE0] bg-[#F8FAFB] p-3 text-sm font-semibold text-[#C0392B]">{historyError}</div>
-            ) : !history?.length ? (
-              <div className="rounded-[14px] border border-dashed border-[#D6DCE0] bg-[#F8FAFB] p-3 text-sm font-semibold text-[#6B747B]">No payments recorded yet.</div>
-            ) : (
-              <div className="divide-y divide-[#EEF2F4]">
-                {history.map((charge) => (
-                  <div key={charge.id} className="py-2.5">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-semibold text-[#26323A]">{formatCurrencyAmount(charge.amountCents)}</p>
-                      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", charge.refundedAmountCents >= charge.amountCents ? "bg-[#FDEDEA] text-[#B42318]" : charge.refundedAmountCents > 0 ? "bg-[#FFF7E6] text-[#8A5A00]" : "bg-[#EAF8EF] text-[#258A43]")}>{charge.refundedAmountCents >= charge.amountCents ? "Refunded" : charge.refundedAmountCents > 0 ? "Partially refunded" : "Paid"}</span>
-                    </div>
-                    {charge.refundedAmountCents > 0 ? <p className="mt-1 text-xs font-semibold text-[#8A5A00]">{formatCurrencyAmount(charge.refundedAmountCents)} refunded · {formatCurrencyAmount(Math.max(0, charge.amountCents - charge.refundedAmountCents))} retained</p> : null}
-                    <p className="mt-0.5 text-xs text-[#7B858C]">
-                      {new Date(charge.createdAt).toLocaleString("en-CA", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Edmonton" })}
-                      {" - "}
-                      <DurableReceiptLink programId={program.id} paymentId={charge.id} />
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-            </section>
+            <PaymentCheckSummary compact standing={standing} loading={!standingLoaded} error={standingError} timeZone={timeZone} onRefresh={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} />
+            <StudentPaymentHistory programId={program.id} studentId={studentProfileId} payerLabel={row.parent || row.student?.account_type === "child" ? "Parent" : "Student"} timeZone={timeZone} focusInvoiceId={focusInvoiceId} financeEventId={financeEventId} receipts={history ?? []} version={standingVersion} onRemind={invoiceId => { setReminderInvoiceId(invoiceId); setReminderOpen(true); }} />
           </> : null}
 
           {activeTab === "actions" ? refundManagerOpen ? <RefundPaymentManager
@@ -605,7 +587,7 @@ export function FinanceDetailsDrawer({
           </div> : null}
           {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
           {adjustmentOpen ? <MonthTuitionDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
-          {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} timeZone={timeZone} onClose={() => setReminderOpen(false)} onSent={setReminderMessage} /> : null}
+          {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} invoiceId={reminderInvoiceId ?? undefined} timeZone={timeZone} onClose={() => { setReminderOpen(false); setReminderInvoiceId(null); }} onSent={message => { setReminderMessage(message); setStandingVersion(v => v + 1); }} /> : null}
         </div>
       </div>
     </div>,
@@ -789,6 +771,7 @@ type StudentFileAction = FinanceAction | "add_note" | "remove_student";
 
 export type FinanceChargeRow = {
   id: string;
+  stripeInvoiceId?: string | null;
   amountCents: number;
   currency: string;
   createdAt: string;
