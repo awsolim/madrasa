@@ -61,8 +61,8 @@ export function createSupportPortalClient(bundle: PortalBundle, slug: string) {
         const targets = Array.isArray(a.target_program_track_ids) ? a.target_program_track_ids : [];
         return (!targets.length || !selected.size || targets.some(t => selected.has(t))) && !receipts.some(r => r.announcement_id === a.id && (r.read_at || r.dismissed_at));
       }).length,
-        noteCount: table("program_student_notes").filter(n => !n.seen_at).length, requestCount,
-        actionRequired: visibleRequests.some(r => r.status === "approved" && !r.admission_completed_at) };
+        noteCount: table("program_student_notes").filter(n => !n.seen_at).length, requestCount:requestCount+table("reviewed_schedule_changes").filter(c=>c.status==="awaiting_acceptance").length,
+        actionRequired: visibleRequests.some(r => r.status === "approved" && !r.admission_completed_at) || table("reviewed_schedule_changes").some(c=>c.status==="awaiting_acceptance") };
     } else return denied();
     return { data: structuredClone(data), error: null };
   }

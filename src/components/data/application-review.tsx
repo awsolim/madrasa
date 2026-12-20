@@ -1,6 +1,7 @@
 "use client";
 import { billingMonth } from "@/lib/finance/billing-month";
 import { openingTuitionPlan, parseOpeningTuition, type OpeningTuition } from "@/lib/finance/opening-tuition";
+import { InviteBackDialog } from "@/components/data/invite-back-dialog";
 import { loadCachedSession } from "@/lib/client-cache";
 import { MonthTuitionDialog } from "@/components/data/month-tuition-dialog";
 import { loadPrivateSnapshot, operationalSnapshotKey } from "@/lib/query-cache";
@@ -142,6 +143,8 @@ export function ApplicationReviewOverlay({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [toast, setToast] = useState<EditorToastState | null>(null);
   const [closing, setClosing] = useState(false);
+  const [returnDialogOpen, setReturnDialogOpen] = useState(false);
+  const [returnInvitationSent, setReturnInvitationSent] = useState(false);
   const [trackEnrolledCount, setTrackEnrolledCount] = useState<number | null>(null);
 
   useEffect(() => {
@@ -217,8 +220,12 @@ export function ApplicationReviewOverlay({
     }
   }
 
-  function handleAction(action: ApplicationRowAction) {
+  async function handleAction(action: ApplicationRowAction) {
     if (action === "approve") {
+      if (!row) return;
+      const enrollment = await createSupabaseBrowserClient().from("enrollments").select("status").eq("program_id", programId).eq("student_profile_id", row.request.student_profile_id).maybeSingle();
+      if (enrollment.error) { setError("Could not verify previous enrollment. Reopen the application to retry."); return; }
+      if (enrollment.data && ["withdrawn", "kicked", "inactive", "cancelled", "canceled"].includes(enrollment.data.status) && (!program?.is_paid || (program.monthly_billing_anchor === "first_of_month" && program.offers_monthly_payment !== false))) { setReturnDialogOpen(true); return; }
       setDecisionAction("approved");
       return;
     }
@@ -283,7 +290,7 @@ export function ApplicationReviewOverlay({
   return (
     <>
       <EditorToast toast={toast} onClose={() => setToast(null)} />
-      <ApplicationDetailsDrawer row={row} program={program} slug={slug} mode={mode} trackEnrolledCount={trackEnrolledCount} canDecide={canDecide} onSendPaymentReminder={onSendPaymentReminder} paymentReminderBusy={paymentReminderBusy} onClose={onClose} onAction={handleAction} />
+      <ApplicationDetailsDrawer row={row} program={program} slug={slug} mode={mode} trackEnrolledCount={trackEnrolledCount} canDecide={canDecide} onSendPaymentReminder={onSendPaymentReminder} paymentReminderBusy={paymentReminderBusy} childDialogOpen={returnDialogOpen} onClose={onClose} onAction={handleAction} />
       {decisionAction ? (
         <ApplicationDecisionModal
           target={{ request: { ...row.request, program, student: row.student, parent: row.parent, track: row.track }, action: decisionAction }}
@@ -341,6 +348,7 @@ export function ApplicationReviewOverlay({
           }}
         />
       ) : null}
+      {returnDialogOpen && row ? <InviteBackDialog programId={programId} studentId={row.request.student_profile_id} onClose={() => { setReturnDialogOpen(false); if (returnInvitationSent) void closeAfterChange(); }} onSent={() => setReturnInvitationSent(true)} /> : null}
     </>
   );
 }
@@ -354,6 +362,7 @@ function ApplicationDetailsDrawer({
   canDecide = true,
   onSendPaymentReminder,
   paymentReminderBusy = false,
+  childDialogOpen = false,
   onClose,
   onAction,
 }: {
@@ -365,6 +374,7 @@ function ApplicationDetailsDrawer({
   canDecide?: boolean;
   onSendPaymentReminder?: () => Promise<void> | void;
   paymentReminderBusy?: boolean;
+  childDialogOpen?: boolean;
   onClose: () => void;
   onAction: (action: ApplicationRowAction) => void;
 }) {
@@ -425,7 +435,7 @@ function ApplicationDetailsDrawer({
   })), ...(status === "completed_enrolled" ? [{ id: "manage_enrollment", label: "Manage student enrollment" } satisfies StudentRecordAction] : [])];
 
   const containerRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(containerRef, !adjustmentOpen, onClose);
+  useModalFocusTrap(containerRef, !adjustmentOpen && !childDialogOpen, onClose);
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end bg-[#26323A]/35 backdrop-blur-sm">
       <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="relative flex h-full w-full max-w-md flex-col overflow-hidden bg-white text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.22)] outline-none">

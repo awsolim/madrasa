@@ -68,7 +68,12 @@ export async function previewMonthTuition(db: DB, programId: string, studentId: 
   let snapshot: Omit<MonthTuitionSnapshot, "fingerprint">;
   if (request && !request.admission_completed_at) {
     if (!terms || terms.payment_type !== "monthly") throw new Error("This registration does not have monthly payment terms.");
-    if (local?.stripe_subscription_id) throw new Error("An existing subscription needs review before changing this registration.");
+    if (local?.stripe_subscription_id) {
+      const returning = (terms as import("@/lib/programs/re-enrollment-server").ReturnTerms | null)?.returning_enrollment_id;
+      if (!returning) throw new Error("An existing subscription needs review before changing this registration.");
+      const { assertReturnBilling } = await import("@/lib/programs/re-enrollment-server");
+      await assertReturnBilling(db, programId, studentId, returning, terms!.id);
+    }
     const opening = parseOpeningTuition(terms.opening_tuition);
     // Old approvals promised checkout-based pricing. Converting one to an exact
     // agreement must not invent fees for earlier, unapproved months.

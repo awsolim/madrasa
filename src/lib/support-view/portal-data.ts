@@ -39,6 +39,11 @@ export async function loadSupportPortal(db: DB, { mosque, profile }: Context): P
   const owned = new Set([...ids(tables.enrollments, "program_id"), ...ids(tables.enrollment_requests, "program_id")]);
   tables.programs = catalog.filter(row => owned.has(String(row.id)) || row.is_active === true && row.publication_status === "published" && row.lifecycle_status !== "archived");
   const programIds = ids(tables.programs);
+  const scheduleChanges = programIds.length ? await rows(db.from("program_track_switch_requests").select("id,program_id,student_profile_id,status,effective_at,change_details").in("program_id",programIds).in("student_profile_id",familyIds).eq("recipient_profile_id",profile.id).not("change_details","is",null).limit(1001),"schedule changes") : [];
+  tables.reviewed_schedule_changes = scheduleChanges.map(c => {
+    const d=c.change_details as Record<string,unknown>;
+    return {id:c.id,programId:c.program_id,studentId:c.student_profile_id,status:c.status,effectiveAt:c.effective_at,programTitle:d.programTitle,studentName:d.studentName,fromNames:d.fromNames,toNames:d.toNames,oldAmountCents:d.oldAmountCents,amountCents:d.amountCents,paymentType:d.paymentType,priceChanged:d.priceChanged,timeZone:d.timeZone,error:c.status==="review"?"The teacher needs to review this change.":null};
+  });
   const related = async (name: "program_tracks" | "program_sessions" | "program_details", fields = "*") => programIds.length
     ? rows(db.from(name).select(fields).in("program_id", programIds).limit(1001), name) : [];
   const [tracks, sessions, details, subscriptions, payments, notificationState] = await Promise.all([

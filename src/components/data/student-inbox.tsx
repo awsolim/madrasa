@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ScheduleChangeInbox } from "@/components/data/schedule-change";
 import { useSearchParams } from "next/navigation";
 import { useWorkspacePathname as usePathname, useWorkspaceRouter as useRouter } from "@/components/layout/workspace-navigation";
 import { useEffect, useRef, useState } from "react";
@@ -1572,6 +1573,7 @@ export function InboxAnnouncementsData({ slug }: { slug: string }) {
         />
       </div>
       <div className="space-y-4 p-4">
+        <ScheduleChangeInbox slug={slug} />
         {error && hasLoadedOnce ? <p role="status" className="rounded-xl bg-[#FFF6E8] px-4 py-3 text-sm text-[#79521B]">Could not refresh inbox. Showing the last loaded messages.</p> : null}
         {error && !hasLoadedOnce ? (
           <EmptyState title="Could not load inbox" text={error} onRetry={() => window.location.reload()} />

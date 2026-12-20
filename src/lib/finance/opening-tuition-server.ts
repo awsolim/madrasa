@@ -15,7 +15,12 @@ export type OpeningCheckoutQuote = ReturnType<typeof openingTuitionPlan> & {
 };
 
 /** Migration intake must not collect fees already represented by Madrasa bills. */
-export async function assertOpeningTuitionIntake(db: DB, programId: string, studentId: string) {
+export async function assertOpeningTuitionIntake(db: DB, programId: string, studentId: string, terms?: import("@/lib/programs/re-enrollment-server").ReturnTerms) {
+  if (terms?.returning_enrollment_id) {
+    const { assertReturnBilling } = await import("@/lib/programs/re-enrollment-server");
+    await assertReturnBilling(db, programId, studentId, terms.returning_enrollment_id, terms.id);
+    return;
+  }
   const [payments, history, subscriptions, adjustments] = await Promise.all([
     db.from("program_payments").select("id").eq("program_id", programId).eq("student_profile_id", studentId).limit(1),
     db.from("program_payment_terms").select("id").eq("program_id", programId).eq("student_profile_id", studentId).not("stripe_subscription_id", "is", null).limit(1),
@@ -49,7 +54,7 @@ export async function expireApprovalCheckout(db: DB, requestId: string) {
 export async function prepareOpeningCheckout(db: DB, terms: Terms, program: Program, origin: string, options: Stripe.RequestOptions | undefined, expected?: { month?: string; totalCents?: number; agreementKey?: string }) {
   const policy = parseOpeningTuition(terms.opening_tuition);
   if (!policy) return null;
-  await assertOpeningTuitionIntake(db, program.id, terms.student_profile_id);
+  await assertOpeningTuitionIntake(db, program.id, terms.student_profile_id, terms);
   const timeZone = terms.monthly_billing_timezone || program.schedule_timezone || "UTC";
   const now = new Date(), plan = openingTuitionPlan(policy, terms.amount_cents!, timeZone, now, terms.billing_months);
   if (expected && (expected.month !== plan.currentMonth || expected.totalCents !== plan.totalCents || expected.agreementKey !== openingTuitionAgreement(policy, terms.amount_cents!, timeZone, terms.billing_months, terms.id))) throw Object.assign(new Error("Tuition changed. Review the updated amount before continuing."), { code: "TUITION_CHANGED" });

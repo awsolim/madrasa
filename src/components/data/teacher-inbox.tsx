@@ -1,4 +1,5 @@
 "use client";
+import { ScheduleChangeDialog, scheduleChangeStatusLabels } from "@/components/data/schedule-change";
 import { instructorDepartureLabel } from "@/lib/programs/instructor-history";
 import { currentBillingFailures, type BillingNotification } from "@/lib/notifications/billing";
 
@@ -308,9 +309,9 @@ function TeacherInboxMessageDrawer({
               type="button"
               onClick={() => onApproveTrackSwitch(item.request)}
               disabled={busySwitchRequestId === item.request.id}
-              className="min-h-11 rounded-full bg-[#E2F6E8] px-4 text-sm font-semibold text-[#258A43] disabled:opacity-60"
+              className="press-feedback min-h-11 rounded-md bg-[#E2F6E8] px-4 text-sm font-semibold text-[#258A43] disabled:opacity-60"
             >
-              Accept
+              Review change
             </button>
             <button
               type="button"
@@ -329,6 +330,8 @@ function TeacherInboxMessageDrawer({
           >
             Manage
           </TransitionLink>
+        ) : item.kind === "switch" && item.request.change_details ? (
+          <button type="button" onClick={() => onApproveTrackSwitch(item.request)} className="press-feedback mt-4 min-h-11 rounded-md bg-[#17624F] px-4 text-sm font-semibold text-white">View change</button>
         ) : null}
       </div>
     </div>,
@@ -560,6 +563,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
   const [billingNotifications, setBillingNotifications] = useState<BillingNotification[]>([]);
   const [trackSwitchRequests, setTrackSwitchRequests] = useState<ProgramTrackSwitchRequestWithContext[]>([]);
   const [switchRequestBusyId, setSwitchRequestBusyId] = useState<string | null>(null);
+  const [scheduleReview, setScheduleReview] = useState<ProgramTrackSwitchRequestWithContext | null>(null);
   const initialTeacherInboxTab = searchParams.get("tab");
   const [tab, setTab] = useState<TeacherInboxTab>(initialTeacherInboxTab === "other" ? "other" : "requests");
   const [sortMode, setSortMode] = useState<TeacherInboxSortMode>("newest");
@@ -787,9 +791,10 @@ export function TeacherInboxData({ slug }: { slug: string }) {
   }
 
   async function decideTrackSwitchRequest(requestId: string, decision: "approved" | "rejected") {
+    if (decision === "approved") { setScheduleReview(trackSwitchRequests.find(r => r.id === requestId) ?? null); closeInboxDrawer(); return false; }
     setSwitchRequestBusyId(requestId);
     const supabase = createSupabaseBrowserClient();
-    const { error: decisionError } = await supabase.rpc(decision === "approved" ? "approve_track_switch_request" : "reject_track_switch_request", {
+    const { error: decisionError } = await supabase.rpc("reject_track_switch_request", {
       target_request_id: requestId,
     });
     setSwitchRequestBusyId(null);
@@ -797,7 +802,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
       setToast({ tone: "error", message: friendlyErrorMessage(decisionError, "Could not process this request.") });
       return false;
     }
-    setToast({ tone: "success", message: decision === "approved" ? "Switch approved." : "Switch rejected." });
+    setToast({ tone: "success", message: "Switch rejected." });
     await refetch();
     return true;
   }
@@ -942,11 +947,11 @@ export function TeacherInboxData({ slug }: { slug: string }) {
         key,
         kind: "switch" as const,
         title: request.student?.full_name?.trim() || "Student",
-        subtitle: request.status === "pending" ? "Schedule switch requires review" : `Schedule switch was ${request.status}`,
+        subtitle: request.change_details ? `Schedule change: ${scheduleChangeStatusLabels[request.status] || request.status}` : request.status === "pending" ? "Schedule switch requires review" : `Schedule switch was ${request.status}`,
         meta: `${request.program?.title ?? "Class"} · ${timeAgo(request.requested_at)}`,
         createdAt: request.requested_at,
         unread: !seenRequestIds.has(key),
-        requiresAction: request.status === "pending",
+        requiresAction: request.status === "pending" || request.status === "review",
         request,
       };
     }),
@@ -1014,6 +1019,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
   return (
     <div className="bg-[var(--workspace)]">
       <EditorToast toast={toast} onClose={() => setToast(null)} />
+      {scheduleReview ? <ScheduleChangeDialog programId={scheduleReview.program_id} studentId={scheduleReview.student_profile_id} requestId={scheduleReview.id} initialTrackIds={scheduleReview.to_track_ids} onClose={() => setScheduleReview(null)} onSaved={() => { void refetch(); }} /> : null}
       <div className="md:hidden">
         <FloatingInboxTabs
           tabs={[

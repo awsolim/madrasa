@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { processClassLifecycle, notifyClassLifecycle } from "@/lib/programs/lifecycle";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { maintainScheduleChanges } from "@/lib/programs/schedule-changes";
 
 export const runtime = "nodejs";
 
@@ -13,6 +14,9 @@ export async function POST(request: Request) {
   }
   const db = createSupabaseServiceClient();
   const start = Date.now();
+  await maintainScheduleChanges(db).catch(async error => {
+    await logServerError(db,{source:"program.schedule-change.maintenance",message:error instanceof Error?error.message:"Schedule maintenance failed.",context:{}});
+  });
   // pg_cron owns access finalization independently of the web deployment.
   // This worker only resumes unfinished operations and delivers notifications.
   const { data: operations, error } = await db.from("program_lifecycle_operations").select("id,program_id,status")

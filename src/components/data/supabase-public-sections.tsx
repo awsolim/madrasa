@@ -1563,6 +1563,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
   const [request, setRequest] = useState<EnrollmentRequest | null>(null);
   const [openingTuition, setOpeningTuition] = useState<OpeningTuition | null>(null);
   const [openingTerms, setOpeningTerms] = useState<{ amount_cents: number | null; billing_months: number | null; monthly_billing_timezone: string | null } | null>(null);
+  const [returning, setReturning] = useState(false);
   const [track, setTrack] = useState<ProgramTrack | null>(null);
   const [student, setStudent] = useState<Pick<Profile, "id" | "full_name" | "email"> | null>(null);
   const [parent, setParent] = useState<Pick<Profile, "id" | "full_name" | "email"> | null>(null);
@@ -1619,9 +1620,9 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
     }
 
     if (snapshot.request.payment_terms_id) {
-      const terms = await supabase.from("program_payment_terms").select("opening_tuition,amount_cents,billing_months,monthly_billing_timezone").eq("id", snapshot.request.payment_terms_id).maybeSingle();
+      const terms = await supabase.from("program_payment_terms").select("*").eq("id", snapshot.request.payment_terms_id).maybeSingle();
       if (terms.error || !terms.data) { setError("Payment terms could not be loaded. Please refresh registration."); setLoading(false); return; }
-      try { setOpeningTuition(parseOpeningTuition(terms.data.opening_tuition)); setOpeningTerms(terms.data); }
+      try { setOpeningTuition(parseOpeningTuition(terms.data.opening_tuition)); setOpeningTerms(terms.data); setReturning(Boolean((terms.data as import("@/lib/programs/re-enrollment-server").ReturnTerms).returning_enrollment_id)); }
       catch { setError("Payment terms need the director’s review."); setLoading(false); return; }
     } else { setOpeningTuition(null); setOpeningTerms(null); }
     setMosque(snapshot.mosque);
@@ -1732,7 +1733,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
     }
     setConfirmBusy(true);
     setActionError(null);
-    const result = await callApplicationAction(program.id, requestId, "confirm", {});
+    const result = await callApplicationAction(program.id, requestId, "confirm", { expectedTermsId: request?.payment_terms_id });
     if (!result.ok) {
       setConfirmBusy(false);
       if(result.code === "PROFILE_INCOMPLETE") {
@@ -1828,7 +1829,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
         ) : (
           <>
             <section className="space-y-3 rounded-[24px] bg-white p-5 shadow-[0_12px_30px_rgba(38,50,58,0.08)]">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-[#6B747B]">Registration Summary</h2>
+              <h2 className="text-sm font-semibold text-[#6B747B]">{returning ? "Re-enrollment" : "Registration summary"}</h2>
               <div className="grid gap-2 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-[#6B747B]">Student</span>
@@ -1912,7 +1913,7 @@ export function RegistrationConfirmationData({ slug, requestId }: { slug: string
                   {checkoutBusy || confirmBusy
                     ? "Please wait..."
                     : state === "no_payment_required"
-                      ? "Confirm Registration"
+                      ? returning ? "Confirm re-enrollment" : "Confirm Registration"
                       : state === "payment_required_annual"
                         ? program.is_ongoing ? "Start Annual Subscription" : "Pay in Full"
                         : "Start Subscription"}
@@ -2322,13 +2323,15 @@ export function StudentScheduleOptionsData({ slug, programId }: { slug: string; 
     setSavingEnrollmentId(item.enrollment.id);
     const supabase = createSupabaseBrowserClient();
 
-    if (program.track_switch_policy === "request_only") {
+    if (program.track_switch_policy === "request_only" || program.is_paid) {
+      const session = await loadCachedSession();
       const { error: requestError } = await supabase.from("program_track_switch_requests").insert({
         program_id: programId,
         enrollment_id: item.enrollment.id,
         student_profile_id: item.enrollment.student_profile_id,
         from_track_ids: item.selectedTrackIds,
         to_track_ids: item.draftTrackIds,
+        requested_by: session?.user.id ?? null,
       });
       setItems((current) =>
         current.map((row) =>
@@ -2376,7 +2379,7 @@ export function StudentScheduleOptionsData({ slug, programId }: { slug: string; 
   }
 
   if (program.track_switch_policy === "disabled") {
-    return <EmptyState title="Schedule changes unavailable" text="This class does not allow changing schedule options after enrollment." />;
+    return <EmptyState title="Contact the class director" text="Ask the director to change your schedule. You do not need to withdraw." />;
   }
 
   const ruleText = trackSelectionRuleText(program, tracks.length);
@@ -2425,9 +2428,9 @@ export function StudentScheduleOptionsData({ slug, programId }: { slug: string; 
                     type="button"
                     disabled={!canSave}
                     onClick={() => void saveSelection(item)}
-                    className="min-h-9 shrink-0 rounded-full bg-[#17624F] px-4 text-sm font-semibold text-white disabled:bg-[#D8E2E5] disabled:text-[#8A949B]"
+                    className="press-feedback min-h-10 shrink-0 rounded-md bg-[#17624F] px-4 text-sm font-semibold text-white disabled:bg-[#D8E2E5] disabled:text-[#8A949B]"
                   >
-                    {savingEnrollmentId === item.enrollment.id ? "Saving" : "Save"}
+                    {savingEnrollmentId === item.enrollment.id ? "Saving…" : program.is_paid || program.track_switch_policy === "request_only" ? "Send request" : "Save"}
                   </button>
                 </div>
 
@@ -6242,7 +6245,7 @@ export function TeacherStudentsData({ slug, programId }: { slug: string; program
           onSubmit={(options) => reviewWaitlistedRequest(reviewTarget.request, reviewTarget.action, options)}
         />
       ) : null}
-      {studentFileRow && studentFileProgram ? <FinanceDetailsDrawer row={studentFileRow} program={studentFileProgram} canViewFinances={studentAccess.finances} canManageEnrollments={studentAccess.enrollments && isCurrentEnrollmentStatus(studentFileRow.enrollment.status)} childDialogOpen={Boolean(studentFileAction || kickTarget)} onClose={() => { setStudentFileRow(null); setStudentFileProgram(null); }} onAction={(action) => {
+      {studentFileRow && studentFileProgram ? <FinanceDetailsDrawer row={studentFileRow} program={studentFileProgram} canViewFinances={studentAccess.finances} canManageEnrollments={studentAccess.enrollments} childDialogOpen={Boolean(studentFileAction || kickTarget)} onClose={() => { setStudentFileRow(null); setStudentFileProgram(null); }} onAction={(action) => {
         if (action === "add_note") {
           setStudentFileRow(null);
           router.push(notesHref(studentFileRow.enrollment.student_profile_id));

@@ -1,4 +1,5 @@
 import { cancelProgramSubscription } from "@/lib/stripe/subscriptions";
+import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
 import { sendPushNotification } from "@/lib/push/send-push";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { getTenantAppUrl } from "@/lib/email/resend";
@@ -118,6 +119,7 @@ export async function POST(request: Request) {
       return Response.json({ ok: true });
     }
 
+    await assertNoScheduleChange(supabase, withdrawalRequest.program_id, withdrawalRequest.student_profile_id);
     const { data: subscription } = await supabase
       .from("program_subscriptions")
       .select("*")

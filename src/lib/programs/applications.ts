@@ -37,9 +37,9 @@ export function getApplicationStatus(request: ApplicationRequestLike): Applicati
 
 /** Derives the money/subscription state — independent of application status except that payment only becomes relevant once approved. */
 export function getApplicationPaymentStatus(
-  request: Pick<ApplicationRequestLike, "payment_bypassed" | "payment_bypass_external" | "status">,
+  request: Pick<ApplicationRequestLike, "payment_bypassed" | "payment_bypass_external" | "status"> & { admission_completed_at?: string | null; payment_terms_id?: string | null },
   program: { is_paid: boolean } | null | undefined,
-  subscription: { status: string | null } | null | undefined,
+  subscription: { status: string | null; payment_terms_id?: string | null } | null | undefined,
 ): ApplicationPaymentStatus {
   if (!program?.is_paid) {
     return "not_required";
@@ -52,6 +52,7 @@ export function getApplicationPaymentStatus(
   }
 
   const subStatus = subscription?.status?.toLowerCase() ?? null;
+  if (request.admission_completed_at === null && ((request.payment_terms_id && subscription?.payment_terms_id && request.payment_terms_id !== subscription.payment_terms_id) || ["canceled", "cancelled", "ended", "incomplete_expired"].includes(subStatus ?? ""))) return "payment_required";
   if (!subStatus) {
     return "payment_required";
   }

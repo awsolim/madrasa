@@ -27,10 +27,11 @@ export async function replaceEnrollmentTracks(supabase: SupaClient, enrollmentId
  */
 export async function activateEnrollmentForRequest(
   supabase: SupaClient,
-  params: { enrollmentRequestId: string; programId: string; studentProfileId: string; fallbackTrackId: string | null },
+  params: { enrollmentRequestId: string; programId: string; studentProfileId: string; fallbackTrackId: string | null; returnTermsId?: string },
 ): Promise<string[]> {
-  const { data, error } = await supabase.rpc("finalize_no_payment_program_enrollment" as never, {
+  const { data, error } = await supabase.rpc((params.returnTermsId ? "finalize_return_no_payment" : "finalize_no_payment_program_enrollment") as never, {
     p_enrollment_request_id: params.enrollmentRequestId,
+    ...(params.returnTermsId ? { p_terms_id: params.returnTermsId } : {}),
   } as never);
   if (error) throw error;
   const result = data as unknown as { enrollmentId?: string; trackIds?: string[] } | null;

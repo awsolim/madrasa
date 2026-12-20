@@ -36,8 +36,8 @@ export function StudentPaymentHistory({ programId, studentId, timeZone, focusInv
     ...receipts.filter(r => !r.stripeInvoiceId || !history?.bills.some(b => b.id === r.stripeInvoiceId)).map(receipt => ({ kind: "receipt" as const, receipt, at: receipt.createdAt })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return <section aria-label="Payment history" className="space-y-2">
-    <div className="flex items-center justify-between gap-3"><h3 className="text-base font-semibold">Payment history</h3><button type="button" onClick={() => { setHistory(null); setRefresh(v => v + 1); }} className="press-feedback min-h-10 rounded-md px-2 text-sm text-[#17624F] underline underline-offset-2 focus-visible:outline-2">Refresh</button></div>
-    {error ? <p role="alert" className="text-sm text-[#9B4429]">{error}</p> : !history ? <Loading>Loading bills…</Loading> : <>
+    <h3 className="text-base font-semibold">Payment history</h3>
+    {error ? <p role="alert" className="text-sm text-[#9B4429]">{error} <button type="button" onClick={() => { setHistory(null); setError(null); setRefresh(v => v + 1); }} className="press-feedback min-h-10 rounded-md px-2 underline underline-offset-2 focus-visible:outline-2">Try again</button></p> : !history ? <Loading>Loading bills…</Loading> : <>
       {!history.complete ? <p className="text-xs text-[#845A1E]">Some billing records need review. This list may be incomplete.</p> : null}
       {focus && !history.bills.some(b => b.id === focus) ? <p className="text-sm text-[#845A1E]">The linked bill could not be found in the available history.</p> : null}
       <div className="divide-y divide-[#DCE5E0]">
@@ -69,7 +69,7 @@ function BillRow({ programId, studentId, bill, timeZone, focused, receipt, onRem
   return <div ref={ref} className={`py-1 ${focused ? "border-l-2 border-l-[#17624F] pl-3" : ""}`}>
     <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="press-feedback flex min-h-16 w-full items-start justify-between gap-3 rounded-md py-3 text-left focus-visible:outline-2 focus-visible:outline-[#17624F]">
       <span className="min-w-0"><span className="block text-base font-semibold">{money(current.totalCents, current.currency)}</span><span className="mt-1 block text-xs leading-5 text-[#657178]">{current.coverageVerified ? current.periods.map(p => paymentPeriod(p.start, p.end, timeZone)).join(" · ") : "Coverage dates unavailable"}</span></span>
-      <span className="flex shrink-0 items-center gap-2 pt-0.5"><span className={`text-sm font-semibold ${tone}`}>{label}</span><span aria-hidden className="text-[#657178]">{open ? "−" : "+"}</span></span>
+      <span className="flex shrink-0 items-center gap-2 pt-0.5"><span className={`text-sm font-semibold ${tone}`}>{label}</span><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 text-[#657178] transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}><path d="m5 7.5 5 5 5-5" /></svg></span>
     </button>
     {open ? <div className="space-y-3 pb-4 text-sm">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs leading-5 text-[#52616A]">

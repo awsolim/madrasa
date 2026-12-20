@@ -1,3 +1,4 @@
+import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
 import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { isActiveStripeSubscriptionStatus } from "@/lib/stripe/subscriptions";
 import { requireProgramFinanceAccess } from "@/lib/finance/auth";
@@ -43,6 +44,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (!access.ok) {
       return Response.json({ error: access.error }, { status: access.status });
     }
+    await assertNoScheduleChange(supabase, programId, body.studentProfileId);
 
     const { data: program, error: programError } = await supabase.from("programs").select("id, mosque_id").eq("id", programId).maybeSingle();
     if (programError || !program) {

@@ -5,6 +5,9 @@ import type { PaymentStanding } from "@/lib/finance/payment-reminder";
 import { PaymentCheckSummary } from "@/components/data/payment-check-summary";
 import { MonthTuitionDialog } from "@/components/data/month-tuition-dialog";
 import { StudentPaymentHistory } from "@/components/data/student-payment-history";
+import { InviteBackDialog } from "@/components/data/invite-back-dialog";
+import { ScheduleChangeDialog } from "@/components/data/schedule-change";
+import { loadCachedSession } from "@/lib/client-cache";
 import { StudentWithdrawalNotice } from "@/components/data/program-withdrawals";
 import { loadStudentActivity, type StudentActivity } from "@/lib/student-activity";
 import { createPortal } from "react-dom";
@@ -402,11 +405,26 @@ export function FinanceDetailsDrawer({
   const [standingLoaded, setStandingLoaded] = useState(false);
   const [standingError, setStandingError] = useState<string | null>(null);
   const [standingVersion, setStandingVersion] = useState(0);
+  const [canInviteBack, setCanInviteBack] = useState(false);
+  const [inviteBackOpen, setInviteBackOpen] = useState(false);
+  const [returnInvited, setReturnInvited] = useState(false);
+  const [scheduleChangeOpen, setScheduleChangeOpen] = useState(false);
+  useEffect(() => {
+    if (!canManageEnrollments || isCurrentEnrollmentStatus(row.enrollment.status)) return;
+    let active = true;
+    void loadCachedSession().then(async session => {
+      if (!session) return;
+      const db = createSupabaseBrowserClient();
+      const checks = await Promise.all(["can_manage_program_enrollments", "can_decide_program_applications", ...(program.is_paid ? ["can_manage_program_finances"] : [])].map(name => db.rpc(name as "can_manage_program_enrollments", { check_program_id: program.id, check_profile_id: session.user.id })));
+      if (active) setCanInviteBack(checks.every(c => !c.error && c.data === true));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [canManageEnrollments, row.enrollment.status, program.id, program.is_paid]);
   const billingCheck = standing?.check ?? initialBillingCheck;
   const subscriptionStatus = checkedSubscriptionStatus(row, standing, standingLoaded, standingError);
   const timeZone = program.schedule_timezone || "UTC";
   const containerRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(containerRef, !childDialogOpen && !reminderOpen && !adjustmentOpen, onClose);
+  useModalFocusTrap(containerRef, !childDialogOpen && !reminderOpen && !adjustmentOpen && !inviteBackOpen && !scheduleChangeOpen, onClose);
   useHideMobileChromeWhileMounted();
 
   const needsStanding = activeTab === "finances" || activeTab === "actions";
@@ -467,7 +485,7 @@ export function FinanceDetailsDrawer({
       setTrackNames((tracksResult.data ?? []).filter((track) => selected.has(track.id)).map((track) => track.name));
     });
     return () => { cancelled = true; };
-  }, [program.id, row.enrollment.id]);
+  }, [program.id, row.enrollment.id, standingVersion]);
 
   const checkoutLinkStatus = row.subscription?.status === "checkout_started" ? "Checkout sent, awaiting completion" : "No pending checkout";
   const recordActions: StudentRecordAction[] = [];
@@ -482,6 +500,8 @@ export function FinanceDetailsDrawer({
     { id: "download_history", label: "Download student history", description: "Export this student's permitted class history as a structured Excel report." },
   );
   if (!archived && !program.lifecycle_operation_id && canManageEnrollments && isCurrentEnrollmentStatus(row.enrollment.status)) recordActions.push({ id: "remove_student", label: "End enrollment", description: "End enrollment and future billing. Existing balances remain due.", tone: "danger" });
+  if (!billingLocked && canInviteBack && !returnInvited && !isCurrentEnrollmentStatus(row.enrollment.status)) recordActions.push({ id: "invite_back", label: "Invite back", description: "Review return terms and ask the family to confirm." });
+  if (!billingLocked && canManageEnrollments && (!program.is_paid || canViewFinances) && isCurrentEnrollmentStatus(row.enrollment.status)) recordActions.push({ id: "change_schedule", label: "Change schedule", description: "Review class sections, tuition and start date together." });
   const paymentActions: StudentRecordAction[] = [
     ...(!billingLocked ? [{ id: "adjust_one_payment", label: "Adjust month", description: "Change one month's tuition." }, ...(isCurrentEnrollmentStatus(row.enrollment.status) ? [{ id: "change_price", label: "Change payment plan", description: "Change future pricing or waive future payments." }] : [])] : []),
     { id: "refund_payment", label: "Refund a payment", description: "Return money already received." },
@@ -582,10 +602,14 @@ export function FinanceDetailsDrawer({
               invalidatePrivateSnapshots(`payment-history:${program.id}:`);
             }}
           /> : <div className="divide-y divide-[#E7ECEF]">
-            {paymentActionsOpen ? <button type="button" onClick={() => setPaymentActionsOpen(false)} className="press-feedback min-h-11 text-sm font-semibold text-[#17624F]">‹ All actions</button> : null}
-            {(paymentActionsOpen ? paymentActions : recordActions).map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "manage_payments") { setPaymentActionsOpen(true); return; } if (action.id === "adjust_one_payment") { setAdjustmentOpen(true); return; } if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("press-feedback group flex min-h-14 w-full items-center justify-between gap-4 rounded-md px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
+            {paymentActionsOpen ? <button type="button" onClick={() => setPaymentActionsOpen(false)} className="press-feedback flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-[#17624F] focus-visible:outline-2 focus-visible:outline-[#17624F]"><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m12 5-5 5 5 5" /></svg>All actions</button> : null}
+            <div className={cn("divide-y divide-[#E7ECEF]", paymentActionsOpen && "ml-4")}>
+            {(paymentActionsOpen ? paymentActions : recordActions).map((action) => <button key={action.id} type="button" onClick={() => { if (action.id === "change_schedule") { setScheduleChangeOpen(true); return; } if (action.id === "invite_back") { setInviteBackOpen(true); return; } if (action.id === "manage_payments") { setPaymentActionsOpen(true); return; } if (action.id === "adjust_one_payment") { setAdjustmentOpen(true); return; } if (action.id === "payment_reminder") { setReminderOpen(true); return; } if (action.id === "refund_payment") { setRefundManagerOpen(true); return; } if (action.id === "download_history") { void downloadStudentHistory(program.id, studentProfileId, row.student?.full_name || "student").catch((error) => setEventsError(error instanceof Error ? error.message : "Could not download student history.")); return; } onAction(action.id as StudentFileAction); }} className={cn("press-feedback group flex min-h-14 w-full items-center justify-between gap-4 rounded-md px-2 text-left transition-colors hover:bg-[#F4F7F8] active:bg-[#EAF0F2]", action.tone === "danger" ? "text-[#B42318]" : action.tone === "warning" ? "text-[#8A5A12]" : "text-[#26323A]")}><span className="text-sm font-semibold">{action.label}</span><span aria-hidden="true" className="text-lg text-[#9AA6AC] transition-transform group-hover:translate-x-0.5">›</span></button>)}
+            </div>
           </div> : null}
           {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
+          {inviteBackOpen ? <InviteBackDialog programId={program.id} studentId={studentProfileId} onClose={() => setInviteBackOpen(false)} onSent={message => { setReturnInvited(true); setReminderMessage(message); }} /> : null}
+          {scheduleChangeOpen ? <ScheduleChangeDialog programId={program.id} studentId={studentProfileId} onClose={() => setScheduleChangeOpen(false)} onSaved={() => setStandingVersion(v => v + 1)} /> : null}
           {adjustmentOpen ? <MonthTuitionDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
           {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} invoiceId={reminderInvoiceId ?? undefined} timeZone={timeZone} onClose={() => { setReminderOpen(false); setReminderInvoiceId(null); }} onSent={message => { setReminderMessage(message); setStandingVersion(v => v + 1); }} /> : null}
         </div>

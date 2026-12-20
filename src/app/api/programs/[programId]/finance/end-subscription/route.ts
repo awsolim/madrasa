@@ -1,3 +1,4 @@
+import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
 import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { cancelProgramSubscription, isActiveStripeSubscriptionStatus } from "@/lib/stripe/subscriptions";
 import { requireProgramFinanceAccess } from "@/lib/finance/auth";
@@ -40,6 +41,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (!access.ok) {
       return Response.json({ error: access.error }, { status: access.status });
     }
+    await assertNoScheduleChange(supabase, programId, body.studentProfileId);
 
     const { data: subscription } = await supabase
       .from("program_subscriptions")

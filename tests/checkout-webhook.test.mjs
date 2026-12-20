@@ -28,6 +28,7 @@ function webhook({type='checkout.session.completed',paymentStatus='paid',signatu
     if(name.endsWith('/monitoring/log-error'))return {logServerError:async(_db,value)=>logs.push(value)};
     if(name.endsWith('/stripe/billing-anchor'))return {};
     if(name.endsWith('/finance/opening-tuition-server'))return serverOpening();
+    if(name.endsWith('/finance/invoice-enrollment'))return {invoiceEnrollment:async()=>null};
     if(name.endsWith('/finance/audit'))return {recordFinanceAuditEvent:async()=>{}};
     if(name.endsWith('/finance/cycle-adjustment-server'))return {completeOpeningCycleAdjustment:async()=>{},reconcileCycleInvoice:async()=>null};
     if(name.endsWith('/finance/refundable-charge'))return {};

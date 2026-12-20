@@ -39,6 +39,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (!ownsRequest) {
       return Response.json({ error: "You do not have access to this registration." }, { status: 403 });
     }
+    if (enrollmentRequest.parent_profile_id === user.id) {
+      const link = await supabase.from("parent_child_links").select("id").eq("mosque_id", enrollmentRequest.mosque_id).eq("parent_profile_id", user.id).eq("child_profile_id", enrollmentRequest.student_profile_id).maybeSingle();
+      if (link.error || !link.data) return Response.json({ error: "This child is no longer linked to your account." }, { status: 403 });
+    }
 
     if (enrollmentRequest.status !== "approved") {
       return Response.json({ error: "This application is no longer available for confirmation." }, { status: 409 });
@@ -55,6 +59,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       return Response.json({ error: programError?.message ?? "This class is no longer available." }, { status: 404 });
     }
     const terms = await ensurePaymentTermsForRequest(supabase, requestId, user.id);
+    const returning = (terms as import("@/lib/programs/re-enrollment-server").ReturnTerms).returning_enrollment_id;
+    if (returning) {
+      const body = await request.json();
+      if (body.expectedTermsId !== terms.id) return Response.json({ error: "Return terms changed. Refresh and review them before confirming." }, { status: 409 });
+      const { assertReturnBilling } = await import("@/lib/programs/re-enrollment-server");
+      await assertReturnBilling(supabase, programId, enrollmentRequest.student_profile_id, returning, terms.id);
+    }
     const noPaymentRequired =
       !program.is_paid ||
       enrollmentRequest.payment_bypassed ||
@@ -70,6 +81,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       programId,
       studentProfileId: enrollmentRequest.student_profile_id,
       fallbackTrackId: enrollmentRequest.program_track_id,
+      ...(returning ? { returnTermsId: terms.id } : {}),
     });
 
     const { data: student } = await supabase.from("profiles").select("full_name, email").eq("id", enrollmentRequest.student_profile_id).maybeSingle();

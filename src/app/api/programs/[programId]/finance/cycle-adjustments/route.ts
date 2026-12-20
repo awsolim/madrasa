@@ -2,6 +2,7 @@ import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { requireProgramFinanceAccess } from "@/lib/finance/auth";
 import { applyCycleAdjustment, previewCycleAdjustments } from "@/lib/finance/cycle-adjustment-server";
 import { logServerError } from "@/lib/monitoring/log-error";
+import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -37,6 +38,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       const preview = await previewCycleAdjustments(db, programId, body.studentProfileId, body.requestId);
       const choice = preview.choices.find(c => c.key === body.key && c.fingerprint === body.fingerprint);
       if (!choice) return Response.json({ error: "The payment preview changed. Reopen it before confirming." }, { status: 409, headers });
+      if (choice.target === "next") await assertNoScheduleChange(db, programId, body.studentProfileId);
       if (body.kind === "external" && choice.target !== "invoice") return Response.json({ error: "External payments can only settle an issued, unpaid invoice." }, { status: 409, headers });
       const { data, error } = await db.from("program_cycle_adjustments").insert({
         program_id: programId, student_profile_id: body.studentProfileId, actor_profile_id: user.id,

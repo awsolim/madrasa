@@ -50,6 +50,11 @@ export async function POST(request: Request) {
     if (!ownsRequest) {
       return Response.json({ error: "You cannot complete this admission." }, { status: 403 });
     }
+    if (enrollmentRequest.payment_terms_id) {
+      const terms = await supabase.from("program_payment_terms").select("*").eq("id", enrollmentRequest.payment_terms_id).maybeSingle();
+      if (terms.error) throw terms.error;
+      if ((terms.data as import("@/lib/programs/re-enrollment-server").ReturnTerms | null)?.returning_enrollment_id) return Response.json({ error: "Open your return invitation to review and confirm re-enrollment." }, { status: 409 });
+    }
 
     if (enrollmentRequest.status !== "approved" || !enrollmentRequest.payment_bypassed) {
       return Response.json({ error: "This admission is not approved for payment bypass." }, { status: 409 });

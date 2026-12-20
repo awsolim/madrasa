@@ -28,6 +28,8 @@ The app is mobile-first but desktop must also be polished. The UI should feel li
 
 ## Styling preferences
 
+- Use chevrons for expandable rows and dropdowns rather than plus/minus symbols.
+- Default text buttons to rectangular shapes with slightly rounded corners (for example, rounded-md); avoid pill-shaped buttons.
 - Give each screen a deliberate hierarchy suited to its task; avoid generic generated-dashboard styling.
 - Avoid decorative uppercase captions above titles, unnecessary nested cards, excessive shadows/gradients, and faint-background pills used for ordinary information.
 - Use plain text, spacing and typography before adding containers or badges. Reserve status color for meaningful states.

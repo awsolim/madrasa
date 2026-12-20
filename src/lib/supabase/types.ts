@@ -321,6 +321,7 @@ export type Database = {
       };
       program_payment_terms: {
         Row: {
+          section_reserved_until?: string | null;
           opening_tuition: Json | null;
           opening_checkout_quote: Json | null;
           id: string;
@@ -640,6 +641,11 @@ export type Database = {
       };
       program_track_switch_requests: {
         Row: {
+          change_details?: Json | null;
+          effective_at?: string | null;
+          recipient_profile_id?: string | null;
+          lease_until?: string | null;
+          notifications_sent_at?: string | null;
           id: string;
           program_id: string;
           enrollment_id: string;

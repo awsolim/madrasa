@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/lib/supabase/types";
+import type { Database, Json } from "@/lib/supabase/types";
 import { parseOpeningTuition, type OpeningTuition } from "./opening-tuition";
 
 type SupaClient = SupabaseClient<Database>;
@@ -22,6 +22,7 @@ type ApprovedPaymentInput = {
   openingTuition?: OpeningTuition | null;
   decisionMode?: "approval" | "pricing" | "compatibility";
   expectedOpeningQuoteId?: string | null;
+  returnInvitation?: { enrollmentId: string; operationId: string; trackIds: string[]; context: Record<string, unknown> };
 };
 
 function approvedPriceFor(input: ApprovedPaymentInput, paymentType: "monthly" | "annual") {
@@ -81,6 +82,12 @@ export async function createApprovedPaymentTerms(supabase: SupaClient, input: Ap
   const now = new Date().toISOString();
 
   const openingTuition = parseOpeningTuition(input.openingTuition);
+  let inheritedReturn: { returning_enrollment_id?: string | null; return_context?: Json } | null = null;
+  if (!input.returnInvitation && input.enrollmentRequest.payment_terms_id) {
+    const previous = await supabase.from("program_payment_terms").select("*").eq("id", input.enrollmentRequest.payment_terms_id).maybeSingle();
+    if (previous.error) throw previous.error;
+    inheritedReturn = previous.data as { returning_enrollment_id?: string | null; return_context?: Json } | null;
+  }
   if (openingTuition && (paymentType !== "monthly" || input.program.monthly_billing_anchor !== "first_of_month")) throw new Error("Opening tuition is available for calendar-month subscriptions only.");
   const payload = {
       mosque_id: input.enrollmentRequest.mosque_id,
@@ -103,11 +110,16 @@ export async function createApprovedPaymentTerms(supabase: SupaClient, input: Ap
       approved_at: now,
       internal_note: input.note ?? null,
       opening_tuition: openingTuition,
+      ...(inheritedReturn?.returning_enrollment_id ? { returning_enrollment_id: inheritedReturn.returning_enrollment_id, return_context: inheritedReturn.return_context } : {}),
       expected_opening_quote_id: input.expectedOpeningQuoteId ?? null,
       legacy_external: Boolean(input.paymentBypassedExternal),
       updated_at: now,
     };
-  const { data, error } = await supabase.rpc("save_application_payment_terms", {
+  const { data, error } = input.returnInvitation ? await supabase.rpc("invite_student_back" as never, {
+    p_terms: { ...payload, returning_enrollment_id: input.returnInvitation.enrollmentId, return_context: input.returnInvitation.context },
+    p_expected_terms_id: input.enrollmentRequest.payment_terms_id,
+    p_enrollment_id: input.returnInvitation.enrollmentId, p_operation_id: input.returnInvitation.operationId, p_track_ids: input.returnInvitation.trackIds,
+  } as never) : await supabase.rpc("save_application_payment_terms", {
     p_terms: payload,
     p_mode: input.decisionMode ?? "compatibility",
     p_expected_terms_id: input.enrollmentRequest.payment_terms_id,

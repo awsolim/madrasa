@@ -1,3 +1,4 @@
+import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
 import { getStripe, shouldUseStripeConnect } from "@/lib/stripe/server";
 import { getCheckoutOrigin, getPortalReturnPath } from "@/lib/stripe/checkout-url";
 import { isActiveStripeSubscriptionStatus } from "@/lib/stripe/subscriptions";
@@ -50,6 +51,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (!access.ok) {
       return Response.json({ error: access.error }, { status: access.status });
     }
+    await assertNoScheduleChange(supabase, programId, body.studentProfileId);
     const exceptions = await readCycleAdjustments(supabase, programId, body.studentProfileId);
     if (exceptions.some(e => e.target === "next" && ["scheduled", "processing"].includes(e.status))) return Response.json({ error: "A one-payment waiver is pending. Review it before changing the payment plan." }, { status: 409 });
 

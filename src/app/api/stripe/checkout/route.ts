@@ -148,6 +148,8 @@ export async function POST(request: Request) {
       return Response.json({ error: "Stripe is not configured for this class yet." }, { status: 409 });
     }
     const openingAdjustment = isRecurringMonthly ? await openingCycleAdjustment(supabase, program.id, enrollmentRequest.student_profile_id, enrollmentRequest.id, program.schedule_timezone || "UTC") : null;
+    const capacityReservation = await supabase.rpc("reserve_schedule_checkout" as never, { p_terms: paymentTerms.id } as never);
+    if (capacityReservation.error) throw new Error(capacityReservation.error.message);
     if (paymentTerms.opening_tuition && openingAdjustment) throw new Error("An opening-month adjustment already exists. Ask the director to review it before checkout.");
     const opening = isRecurringMonthly ? await prepareOpeningCheckout(supabase, paymentTerms, program, origin, stripeRequestOptions, { month: body.openingMonth, totalCents: body.openingTotalCents, agreementKey: body.openingAgreementKey }) : null;
     const openingQuote = opening?.quote;

@@ -20,6 +20,8 @@ function checked<T extends { error: { message: string } | null }>(result: T): T 
 export const lifecyclePlanHash = (plan: ClassLifecyclePlan) => createHash("sha256").update(JSON.stringify(plan)).digest("hex");
 
 export async function previewClassLifecycle(db: Client, programId: string, action: ClassLifecycleAction, lastAccessDay: string, reason: string) {
+  const changes = checked(await db.from("program_track_switch_requests").select("id").eq("program_id",programId).not("change_details","is",null).in("status",["awaiting_acceptance","processing","scheduled","cancelling","review"]).limit(1));
+  if (changes.data?.length) throw new Error("Cancel or finish the class's pending schedule changes before changing its lifecycle.");
   const program = checked(await db.from("programs").select("*").eq("id", programId).single()).data!;
   const [enrollmentResult, subscriptionResult, requestResult, withdrawalResult, termsResult, linkResult] = await Promise.all([
     db.from("enrollments").select("student_profile_id,status", { count: "exact" }).eq("program_id", programId).order("id"),

@@ -1,4 +1,5 @@
 "use client";
+import { ScheduleChangeDialog } from "@/components/data/schedule-change";
 
 import { ChevronIcon, programStatusBadgeToneClass, titleCase } from "@/components/data/program-builder-shared";
 import type { Profile, Program, ProgramTrack } from "@/components/data/program-builder-shared";
@@ -43,6 +44,7 @@ export function ProgramApplicationsData({ slug, programId, mode = "teacher" }: {
   const [detailsTarget, setDetailsTarget] = useState<ApplicationRow | null>(null);
   const [trackSwitchRequests, setTrackSwitchRequests] = useState<ProgramTrackSwitchRequestWithContext[]>(initialPage?.switchRequests ?? []);
   const [switchRequestBusyId, setSwitchRequestBusyId] = useState<string | null>(null);
+  const [scheduleReview, setScheduleReview] = useState<ProgramTrackSwitchRequestWithContext | null>(null);
   const [loading, setLoading] = useState(!initialPage);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<EditorToastState | null>(null);
@@ -227,9 +229,10 @@ export function ProgramApplicationsData({ slug, programId, mode = "teacher" }: {
   const pendingSwitchRequests = trackSwitchRequests.filter((request) => request.status === "pending");
 
   async function decideTrackSwitchRequest(requestId: string, decision: "approved" | "rejected") {
+    if (decision === "approved") { setScheduleReview(trackSwitchRequests.find(r => r.id === requestId) ?? null); return; }
     setSwitchRequestBusyId(requestId);
     const supabase = createSupabaseBrowserClient();
-    const { error: decisionError } = await supabase.rpc(decision === "approved" ? "approve_track_switch_request" : "reject_track_switch_request", {
+    const { error: decisionError } = await supabase.rpc("reject_track_switch_request", {
       target_request_id: requestId,
     });
     setSwitchRequestBusyId(null);
@@ -237,7 +240,7 @@ export function ProgramApplicationsData({ slug, programId, mode = "teacher" }: {
       setToast({ tone: "error", message: friendlyErrorMessage(decisionError, "Could not process this request.") });
       return;
     }
-    setToast({ tone: "success", message: decision === "approved" ? "Switch approved." : "Switch rejected." });
+    setToast({ tone: "success", message: "Switch rejected." });
     void loadApplications();
   }
 
@@ -293,6 +296,7 @@ export function ProgramApplicationsData({ slug, programId, mode = "teacher" }: {
     <section className="space-y-5 bg-white px-4 pb-28 pt-4 text-[#26323A]">
       {error ? <p role="status" className="rounded-xl bg-[#FFF6E8] px-4 py-3 text-sm text-[#79521B]">Could not refresh applications. Showing the last loaded records.</p> : null}
       <EditorToast toast={toast} onClose={() => setToast(null)} />
+      {scheduleReview ? <ScheduleChangeDialog programId={programId} studentId={scheduleReview.student_profile_id} requestId={scheduleReview.id} initialTrackIds={scheduleReview.to_track_ids} onClose={() => setScheduleReview(null)} onSaved={() => { void loadApplications(); }} /> : null}
       <div className="rounded-[28px] bg-[#17624F] p-5 text-white shadow-[0_18px_45px_rgba(23,98,79,0.22)]">
         <h2 className="mt-2 text-2xl font-semibold leading-7">{program.title}</h2>
         <div className="mt-5 grid grid-cols-3 gap-4 text-center sm:grid-cols-6">
@@ -357,8 +361,8 @@ export function ProgramApplicationsData({ slug, programId, mode = "teacher" }: {
       {canDecide && waitingPaymentCount > 0 ? (
         <div className="flex items-center justify-between gap-3 border-y border-[#E7ECEF] px-1 py-2.5">
           <p className="text-xs font-medium text-[#6B747B]">{waitingPaymentCount} waiting for payment</p>
-          <button type="button" disabled={reminderBusy !== null} onClick={() => setReminderTarget("all")} className="min-h-9 shrink-0 rounded-full bg-[#17624F] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#125240] disabled:opacity-60">
-            {reminderBusy === "all" ? "Sending…" : "Send reminders"}
+          <button type="button" disabled={reminderBusy !== null} onClick={() => setReminderTarget("all")} className="press-feedback min-h-10 shrink-0 rounded-md bg-[#17624F] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#125240] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F] disabled:opacity-60">
+            {reminderBusy === "all" ? "Sending…" : "Remind to enrol"}
           </button>
         </div>
       ) : null}
@@ -601,7 +605,7 @@ function TrackSwitchRequestCard({
           {!reviewed && (onApprove || onReject) ? (
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={onApprove} disabled={busy} className="min-h-10 rounded-[9px] bg-[#E2F6E8] px-2 text-xs font-semibold text-[#258A43] transition-colors hover:bg-[#D4F0DD] disabled:opacity-60">
-                Accept
+                Review change
               </button>
               <button type="button" onClick={onReject} disabled={busy} className="min-h-10 rounded-[9px] bg-[#FCE8E4] px-2 text-xs font-semibold text-[#C83F31] transition-colors hover:bg-[#F9D8D1] disabled:opacity-60">
                 Reject

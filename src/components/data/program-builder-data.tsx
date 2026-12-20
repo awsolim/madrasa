@@ -2311,19 +2311,19 @@ function ProgramEditorFields({
         ) : null}
 
         {showSchedule && trackRows.length > 1 && builderStatus && setBuilderStatus && setTransferRules ? (
-          <EditorFieldSection title="Track Switching">
+          <EditorFieldSection title="Schedule changes">
             <div className="space-y-3">
-              <p className="text-xs leading-5 text-[#7B858C]">Choose whether enrolled students can switch between schedule options after joining, and configure exactly which switches are allowed.</p>
+              <p className="text-xs leading-5 text-[#7B858C]">Choose how families request schedule changes. Directors can review changes from the student file.</p>
               <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[#6B747B]">Track switching</span>
+                <span className="mb-1 block text-sm font-medium text-[#6B747B]">Family access</span>
                 <select
-                  value={builderStatus.trackSwitchPolicy}
+                  value={isPaid && builderStatus.trackSwitchPolicy === "allowed" ? "request_only" : builderStatus.trackSwitchPolicy}
                   onChange={(event) => setBuilderStatus((current) => ({ ...current, trackSwitchPolicy: event.target.value as ProgramBuilderStatus["trackSwitchPolicy"] }))}
                   className="h-10 w-full rounded-[8px] border border-[#B9C3C8] bg-white px-3 text-sm font-medium text-[#26323A] outline-none focus:border-[#2F8FB3]"
                 >
-                  <option value="disabled">Disabled</option>
-                  <option value="request_only">Allowed by request</option>
-                  <option value="allowed">Allowed without requesting</option>
+                  <option value="disabled">Contact the director</option>
+                  <option value="request_only">Send a request in the app</option>
+                  {!isPaid ? <option value="allowed">Change directly</option> : null}
                 </select>
               </label>
               {builderStatus.trackSwitchPolicy !== "disabled" ? (

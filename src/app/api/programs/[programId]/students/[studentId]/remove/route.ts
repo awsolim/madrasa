@@ -1,3 +1,4 @@
+import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
 import { createHash } from "node:crypto";
 import { requireProgramEnrollmentAccess } from "@/lib/programs/auth";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
@@ -21,6 +22,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
     if (authError || !user) return Response.json({ error: "Sign in required." }, { status: 401, headers });
     const access = await requireProgramEnrollmentAccess(db, programId, user.id);
     if (!access.ok) return Response.json({ error: access.error }, { status: access.status, headers });
+    await assertNoScheduleChange(db, programId, studentId);
     const body = await request.json() as { action?: string; confirmed?: boolean; previewKey?: string; message?: string };
     if (!body || !["preview", "confirm"].includes(body.action ?? "")) return Response.json({ error: "Review the enrollment before confirming." }, { status: 400, headers });
     const [programResult, enrollmentResult, subscriptionResult, termsResult, requestResult, financeResult] = await Promise.all([

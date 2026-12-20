@@ -1,4 +1,5 @@
 import Stripe from "stripe";
+import { invoiceEnrollment } from "@/lib/finance/invoice-enrollment";
 import { completePaymentMethodUpdate } from "@/lib/finance/complete-payment-method-update";
 import { emailPayerPaymentFailure } from "@/lib/email/payment-failed";
 import { getStripe, getStripeWebhookSecret, shouldUseStripeConnect } from "@/lib/stripe/server";
@@ -217,6 +218,7 @@ async function upsertPaidEnrollmentFromSession(
     ? await supabase.from("program_payment_terms").select("*").eq("id", paymentTermsId).maybeSingle()
     : { data: null, error: null };
   if (paymentTermsError) throw paymentTermsError;
+  if (paymentTerms && ["superseded", "cancelled", "ended"].includes(paymentTerms.status)) throw new Error("Checkout belongs to an earlier registration agreement.");
   verifyOpeningCheckout(paymentTerms, session);
   const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id ?? null;
   // "annual" payment_type is ambiguous on its own — it can be a one-time pay_in_full charge
@@ -324,7 +326,12 @@ async function upsertPaidEnrollmentFromSession(
   }
 }
 
-async function updateSubscription(subscription: Stripe.Subscription, stripeAccountId: string | undefined) {
+async function updateSubscription(eventSubscription: Stripe.Subscription, stripeAccountId: string | undefined) {
+  // Events may arrive out of order. An old phase event must not restore the
+  // previous price agreement after a reviewed schedule change has taken effect.
+  const subscription=await getStripe().subscriptions.retrieve(eventSubscription.id,undefined,{
+    ...(shouldUseStripeConnect()&&stripeAccountId?{stripeAccount:stripeAccountId}:{}),timeout:8000,maxNetworkRetries:0,
+  });
   const metadata = subscription.metadata ?? {};
   const supabase = createSupabaseServiceClient();
   const period = getSubscriptionPeriod(subscription);
@@ -366,6 +373,10 @@ async function updateSubscription(subscription: Stripe.Subscription, stripeAccou
       .eq("id", termsId);
     if (termsUpdateError) throw termsUpdateError;
   }
+  if (metadata.schedule_change_id) {
+    const { processScheduleChange } = await import("@/lib/programs/schedule-changes");
+    await processScheduleChange(supabase, metadata.schedule_change_id);
+  }
 }
 
 async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: string | undefined, suppressNotifications = false) {
@@ -375,12 +386,8 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
     return;
   }
   const supabase = createSupabaseServiceClient();
-  const { data: subscriptionRow, error: subscriptionLookupError } = await supabase
-    .from("program_subscriptions")
-    .select("id, mosque_id, program_id, student_profile_id, parent_profile_id, payment_terms_id")
-    .eq("stripe_subscription_id", subscriptionId)
-    .maybeSingle();
-  if (subscriptionLookupError) throw subscriptionLookupError;
+  const invoiceOwner = await invoiceEnrollment(supabase, invoice, subscriptionId);
+  const subscriptionRow = invoiceOwner?.row;
   if (!subscriptionRow?.program_id || !subscriptionRow.student_profile_id) {
     // Stripe does not guarantee that checkout.session.completed arrives before the
     // first invoice.paid event. A 2xx response here would permanently discard the
@@ -397,7 +404,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
   const cycleAdjustment = await reconcileCycleInvoice(supabase, getStripe(), invoice, stripeAccountId);
   const subscriptionPeriod = getSubscriptionPeriod(stripeSubscription);
 
-  const { error: periodUpdateError } = await supabase
+  const { error: periodUpdateError } = invoiceOwner?.historical ? { error: null } : await supabase
     .from("program_subscriptions")
     .update({
       current_period_start: subscriptionPeriod.start,
@@ -433,7 +440,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice, stripeAccountId: strin
     });
   }
 
-  if (subscriptionRow.payment_terms_id) {
+  if (subscriptionRow.payment_terms_id && !invoiceOwner?.historical) {
     const { error: termsUpdateError } = await supabase
       .from("program_payment_terms")
       .update({
@@ -477,12 +484,8 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotif
     return;
   }
   const supabase = createSupabaseServiceClient();
-  const { data: subscriptionRow, error: subscriptionLookupError } = await supabase
-    .from("program_subscriptions")
-    .select("id, program_id, student_profile_id, payment_terms_id")
-    .eq("stripe_subscription_id", subscriptionId)
-    .maybeSingle();
-  if (subscriptionLookupError) throw subscriptionLookupError;
+  const invoiceOwner = await invoiceEnrollment(supabase, invoice, subscriptionId);
+  const subscriptionRow = invoiceOwner?.row;
   if (!subscriptionRow?.program_id || !subscriptionRow.student_profile_id) {
     const metadata = invoice.parent?.subscription_details?.metadata ?? {};
     if (metadata.program_id && metadata.student_profile_id) {
@@ -513,7 +516,7 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, suppressNotif
     includeAdmins: true,
   });
 
-  if (subscriptionRow.payment_terms_id && !invoice.metadata?.month_tuition_change_id) {
+  if (subscriptionRow.payment_terms_id && !invoiceOwner?.historical && !invoice.metadata?.month_tuition_change_id) {
     const { error: termsUpdateError } = await supabase
       .from("program_payment_terms")
       .update({ status: "past_due", updated_at: new Date().toISOString() })
@@ -567,12 +570,28 @@ export async function POST(request: Request) {
         return Response.json({ received: true });
       }
       if (session.mode === "setup") return Response.json({ received: true });
+      if (session.payment_status === "unpaid" && session.metadata?.payment_terms_id) {
+        const held = await createSupabaseServiceClient().from("program_payment_terms")
+          .update({ section_reserved_until: "infinity" })
+          .eq("id", session.metadata.payment_terms_id).eq("stripe_checkout_session_id", session.id).eq("status", "checkout_pending");
+        if (held.error) throw held.error;
+      }
       // Delayed methods complete Checkout before the money is confirmed. Wait
       // for Stripe's signed success event instead of granting access or asking
       // Stripe to endlessly retry the original unpaid completion event.
       if (event.type !== "checkout.session.completed" || session.payment_status !== "unpaid") {
         await completeOpeningCycleAdjustment(createSupabaseServiceClient(), session, stripeAccountId);
         await upsertPaidEnrollmentFromSession(session, stripeAccountId, isReconciliation);
+      }
+    }
+
+    if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
+      const session = event.data.object as Stripe.Checkout.Session;
+      if (session.metadata?.payment_terms_id) {
+        const released = await createSupabaseServiceClient().from("program_payment_terms")
+          .update({ section_reserved_until: new Date().toISOString() })
+          .eq("id", session.metadata.payment_terms_id).eq("stripe_checkout_session_id", session.id).eq("status", "checkout_pending");
+        if (released.error) throw released.error;
       }
     }
 

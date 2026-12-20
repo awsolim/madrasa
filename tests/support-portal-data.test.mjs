@@ -21,6 +21,7 @@ function harness(tweak=()=>{}) {
   select(value){fields=value;return q;},eq(field,value){data=data.filter(row=>row[field]===value);return q;},
   or(expression){const terms=expression.split(',').map(term=>term.split('.eq.'));data=data.filter(row=>terms.some(([field,value])=>row[field]===value));return q;},
   in(field,values){data=data.filter(row=>values.includes(row[field]));return q;},order(){return q;},limit(n){data=data.slice(0,n);return q;},
+  not(field,op,value){assert.equal(op,'is');data=data.filter(row=>(row[field]??null)!==value);return q;},
   then(yes,no){return Promise.resolve({data:fields==='*'?data:data.map(row=>Object.fromEntries(fields.split(',').map(field=>[field,row[field]??null]))),error:null}).then(yes,no);},
   insert(){throw Error('mutation');},update(){throw Error('mutation');},delete(){throw Error('mutation');},upsert(){throw Error('mutation');},
  };return q;},rpc:async(name,args)=>{calls.push(['rpc',name,args]);assert.equal(name,'get_program_detail_snapshot');return{data:structuredClone(supportPortalFixture.publicDetails[args.p_program_id]),error:null};}};
@@ -56,4 +57,9 @@ test('public detail hydration is bounded and authorized before any snapshot reac
  assert.equal(Object.keys(bundle.publicDetails).length,1);
  assert.equal(h.calls.filter(c=>c[0]==='rpc').length,1);
  assert.match(source,/result\.data\.length > 1000/);
+});
+
+test('schedule proposals in support view expose family-facing terms without provider IDs or other families',async()=>{
+ const h=harness(tables=>{const program=tables.programs[0].id;const details={programTitle:'Class',studentName:'Child',fromNames:['Both'],toNames:['Saturday'],oldAmountCents:10000,amountCents:6000,timeZone:'UTC',stripeAccountId:'must-not-expose',scheduleId:'must-not-expose',snapshot:{private:'must-not-expose'}};tables.program_track_switch_requests=[{id:'own-change',program_id:program,student_profile_id:'child',recipient_profile_id:'parent',status:'scheduled',effective_at:'2027-01-01',change_details:details},{id:'foreign-change',program_id:program,student_profile_id:'foreign-child',recipient_profile_id:'parent',change_details:details}];});
+ const b=await h.run();assert.equal(b.tables.reviewed_schedule_changes.length,1);assert.equal(b.tables.reviewed_schedule_changes[0].id,'own-change');assert.doesNotMatch(JSON.stringify(b.tables.reviewed_schedule_changes),/must-not-expose|foreign-change/);
 });
