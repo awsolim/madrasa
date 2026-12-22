@@ -15,6 +15,7 @@ export function supportPortalHref(base: string, value: string) {
 }
 export function isSupportPortalPath(path: string, slug: string) {
   return path === `/m/${slug}/portal` || path.startsWith(`/m/${slug}/portal/`)
+    || path === `/m/${slug}/teacher` || path.startsWith(`/m/${slug}/teacher/`)
     || path.startsWith(`/m/${slug}/programs/`) || path.startsWith(`/m/${slug}/registration/`)
     || path === `/m/${slug}/auth/complete-profile`;
 }

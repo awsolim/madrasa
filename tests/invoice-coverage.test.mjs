@@ -9,6 +9,14 @@ const bridge={parent:{subscription_details:{metadata:{calendar_alignment:'v1',ca
   {amount:0,parent:{type:'subscription_item_details'},period:{start,end:start+31*86400}},
   {amount:6277,parent:{type:'invoice_item_details'},period:{start,end}},
 ]}};
+test('the verified October correction has October coverage, not the one-time item creation instant',()=>{
+ const invoice={billing_reason:'manual',total:5000,metadata:{billing_correction_key:'assiddiq_october_2026_calendar_month',program_id:'class',student_profile_id:'child'},parent:{subscription_details:{metadata:{program_id:'class',student_profile_id:'child'}}},lines:{has_more:false,data:[{amount:5000,parent:{type:'invoice_item_details'},period:{start:1791604902,end:1791604902}}]}};
+ const result=invoiceBillingCoverage(invoice,'America/Resolute');
+ assert.equal(result.complete,true);assert.equal(new Date(result.periods[0].start*1000).toISOString(),'2026-10-01T05:00:00.000Z');
+ assert.equal(new Date(result.periods[0].end*1000).toISOString(),'2026-11-01T05:00:00.000Z');
+ for(const change of [i=>i.lines.has_more=true,i=>i.total=10000,i=>i.parent.subscription_details.metadata.student_profile_id='other',i=>i.billing_reason='subscription_cycle']){const copy=structuredClone(invoice);change(copy);assert.equal(invoiceBillingCoverage(copy).complete,false);}
+ const unknown=structuredClone(invoice);delete unknown.metadata.billing_correction_key;assert.equal(invoiceBillingCoverage(unknown).periods.length,0);
+});
 test('bridge coverage stops January 1, not at the zero-price monthly placeholder period',()=>{
   assert.deepEqual(invoiceBillingCoverage(bridge),{periods:[{start,end}],complete:true});
 });

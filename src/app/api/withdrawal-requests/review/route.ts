@@ -1,5 +1,4 @@
-import { cancelProgramSubscription } from "@/lib/stripe/subscriptions";
-import { assertNoScheduleChange } from "@/lib/programs/schedule-changes";
+import { endEnrollmentResponse } from "@/lib/programs/end-enrollment";
 import { sendPushNotification } from "@/lib/push/send-push";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { getTenantAppUrl } from "@/lib/email/resend";
@@ -119,7 +118,16 @@ export async function POST(request: Request) {
       return Response.json({ ok: true });
     }
 
-    await assertNoScheduleChange(supabase, withdrawalRequest.program_id, withdrawalRequest.student_profile_id);
+    const departure = await endEnrollmentResponse(supabase,user.id,withdrawalRequest.program_id,withdrawalRequest.student_profile_id,{action:"preview"});
+    const departurePreview = await departure.json();
+    if(!departure.ok) return Response.json({error:departurePreview.error},{status:409});
+    if(departurePreview.ended && refundAmountCents>0) return Response.json({error:"Enrollment has already ended. Issue any refund from the student's payment history."},{status:409});
+    async function endEnrollment(beforeFinalize?:()=>Promise<void>) {
+      const response=await endEnrollmentResponse(supabase,user!.id,withdrawalRequest!.program_id,withdrawalRequest!.student_profile_id,{action:"confirm",confirmed:true,previewKey:departurePreview.previewKey},beforeFinalize);
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||"Enrollment could not be ended.");
+      if(beforeFinalize && !refundId) throw Error("Enrollment was already ended by another action. No refund was issued here; review payment history before continuing.");
+    }
     const { data: subscription } = await supabase
       .from("program_subscriptions")
       .select("*")
@@ -152,7 +160,11 @@ export async function POST(request: Request) {
       const stripeOptions = shouldUseStripeConnect() && subscription?.stripe_account_id ? { stripeAccount: subscription.stripe_account_id } : undefined;
       const resolved = await resolveRefundableCharge(getStripe(), payment, stripeOptions);
       const remainingRefundable = Math.max(0, resolved.charge.amount - resolved.charge.amount_refunded);
-      if (refundAmountCents > remainingRefundable) throw new Error("The refund exceeds the latest payment's remaining refundable balance.");
+      const prior=await getStripe().refunds.list({charge:resolved.charge.id,limit:100},stripeOptions);
+      if(prior.has_more) throw Error("Refund history needs individual review before continuing.");
+      const existingRefund=prior.data.find(refund=>refund.metadata?.withdrawal_request_id===withdrawalRequest.id);
+      if(existingRefund && (existingRefund.amount!==refundAmountCents || !["succeeded","pending"].includes(existingRefund.status||""))) throw Error("This withdrawal already has a different or unsuccessful refund. Review payment history before continuing.");
+      if(!existingRefund && refundAmountCents>remainingRefundable) throw new Error("The refund exceeds the latest payment's remaining refundable balance.");
       if (payment.stripe_charge_id !== resolved.charge.id || payment.stripe_payment_intent_id !== resolved.paymentIntentId) {
         const { error: linkError } = await supabase.from("program_payments").update({
           stripe_charge_id: resolved.charge.id,
@@ -162,13 +174,13 @@ export async function POST(request: Request) {
       }
       // Validate the payment and remaining refundable balance before ending
       // billing. Invalid refund input must leave the subscription untouched.
-      await cancelProgramSubscription(supabase, subscription);
-      const refund = await getStripe().refunds.create({
+      await endEnrollment(async () => {
+      const refund = existingRefund || await getStripe().refunds.create({
         charge: resolved.charge.id,
         amount: refundAmountCents,
         reason: "requested_by_customer",
         metadata: { withdrawal_request_id: withdrawalRequest.id, program_id: withdrawalRequest.program_id, student_profile_id: withdrawalRequest.student_profile_id, program_payment_id: payment.id },
-      }, { ...stripeOptions, idempotencyKey: `withdrawal-refund:${withdrawalRequest.id}:${refundAmountCents}` });
+      }, { ...stripeOptions, idempotencyKey: `withdrawal-refund:${withdrawalRequest.id}` });
       refundId = refund.id;
       await recordFinanceAuditEvent(supabase, {
         programId: withdrawalRequest.program_id,
@@ -178,9 +190,10 @@ export async function POST(request: Request) {
         summary: `A ${payment.currency.toUpperCase()} ${(refundAmountCents / 100).toFixed(2)} refund was issued when the withdrawal was approved.`,
         metadata: { withdrawalRequestId: withdrawalRequest.id, programPaymentId: payment.id, stripeRefundId: refund.id, amountCents: refundAmountCents, currency: payment.currency },
       });
+      });
     }
 
-    if (refundAmountCents === 0) await cancelProgramSubscription(supabase, subscription);
+    if (refundAmountCents === 0) await endEnrollment();
 
     const { error: updateError } = await supabase
       .from("withdrawal_requests")

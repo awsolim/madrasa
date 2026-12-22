@@ -8,6 +8,10 @@ before(async()=>{
  db=await fixture();
  await db.exec('create role service_role bypassrls;grant usage on schema public,auth to service_role;alter table program_subscriptions add column if not exists ended_at timestamptz;alter table program_payment_terms add column if not exists opening_checkout_quote jsonb;create table if not exists program_cycle_adjustments(program_id uuid,student_profile_id uuid,status text);grant all on all tables in schema public to service_role;');
  await db.exec(await readFile(new URL('../supabase/migrations/20261213064832_end_enrollment_atomically.sql',import.meta.url),'utf8'));
+ await db.exec(`alter table program_cycle_adjustments add column target text,add column period_start timestamptz,add column lease_until timestamptz;
+ alter table program_track_switch_requests add column if not exists change_details jsonb,add column if not exists decided_by uuid,add column if not exists decided_at timestamptz,add column if not exists notifications_sent_at timestamptz;
+ grant all on program_track_switch_requests to service_role;`);
+ await db.exec(await readFile(new URL('../supabase/migrations/20261222020058_consistent_enrollment_departure.sql',import.meta.url),'utf8'));
  await db.query("insert into program_payment_terms(id,program_id,student_profile_id,stripe_subscription_id,status,payment_type,amount_cents) values($1,$2,$3,'sub_child','active','monthly',10000)",[id(9801),id(101),actors.child]);
  await db.query("insert into program_subscriptions(id,program_id,student_profile_id,stripe_subscription_id,payment_terms_id,status,payment_type,amount_cents) values($1,$2,$3,'sub_child',$4,'active','monthly',10000)",[id(9901),id(101),actors.child,id(9801)]);
  await db.query('update enrollment_requests set payment_terms_id=$1 where id=$2',[id(9801),id(602)]);
@@ -24,8 +28,22 @@ test('dry-run does not change enrollment, and stale or unchecked subscriptions c
  assert.equal((await db.query('select status from enrollments where id=$1',[id(502)])).rows[0].status,'active');
  const stale=[...args];stale[4]='different';await assert.rejects(finish(stale),/payment arrangement changed/);
  const unverified=[...args];unverified[7]=[];await assert.rejects(finish(unverified),/not checked/);
- await db.query("insert into program_cycle_adjustments values($1,$2,'processing')",[id(101),actors.child]);await assert.rejects(finish(),/pending payment adjustment/);await db.query('delete from program_cycle_adjustments');
+ await db.query("insert into program_cycle_adjustments(program_id,student_profile_id,status) values($1,$2,'processing')",[id(101),actors.child]);await assert.rejects(finish(),/pending payment adjustment/);await db.query('delete from program_cycle_adjustments');
  await db.query("update program_payment_terms set status='checkout_pending',stripe_checkout_session_id='new_checkout' where id=$1",[id(9801)]);await assert.rejects(finish(),/Checkout changed/);await db.query("update program_payment_terms set status='active',stripe_checkout_session_id=null where id=$1",[id(9801)]);
+});
+test('started schedule changes block departure; unaccepted requests and unused future waivers wait for confirmation',async()=>{
+ await db.query("insert into program_track_switch_requests(program_id,student_profile_id,status) values($1,$2,'processing')",[id(101),actors.child]);
+ await assert.rejects(finish(args,false),/schedule change has started/);
+ await db.exec("update program_track_switch_requests set status='awaiting_acceptance'");
+ await db.query("insert into program_cycle_adjustments(program_id,student_profile_id,status,target,period_start) values($1,$2,'scheduled','next',now()+interval '10 days')",[id(101),actors.child]);
+ assert.equal(await finish(args,false),false);
+ assert.equal((await db.query('select status from program_track_switch_requests')).rows[0].status,'awaiting_acceptance');
+ assert.equal((await db.query('select status from program_cycle_adjustments')).rows[0].status,'scheduled');
+});
+test('a scheduled adjustment with unknown coverage cannot be silently cancelled',async()=>{
+ await db.query("insert into program_cycle_adjustments(program_id,student_profile_id,status) values($1,$2,'scheduled')",[id(101),actors.child]);
+ await assert.rejects(finish(args,false),/pending payment adjustment/);
+ await db.exec('delete from program_cycle_adjustments where target is null');
 });
 test('a failed audit write rolls back all enrollment and terms changes',async()=>{
  await db.exec("create function fail_test_audit() returns trigger language plpgsql as $$ begin raise exception 'audit unavailable';end $$;create trigger fail_test_audit before insert on program_finance_audit_events for each row execute function fail_test_audit();");
@@ -36,6 +54,8 @@ test('a failed audit write rolls back all enrollment and terms changes',async()=
 });
 test('completion ends the enrollment and future terms atomically, preserves cash history and is idempotent',async()=>{
  assert.equal(await finish(),true);assert.equal(await finish(),true);
+ assert.equal((await db.query('select status from program_track_switch_requests')).rows[0].status,'cancelled');
+ assert.equal((await db.query('select status from program_cycle_adjustments')).rows[0].status,'cancelled');
  assert.equal((await db.query('select status from enrollments where id=$1',[id(502)])).rows[0].status,'withdrawn');
  assert.equal((await db.query('select status from program_payment_terms where id=$1',[id(9801)])).rows[0].status,'ended');
  const sub=(await db.query('select status,ended_at from program_subscriptions where id=$1',[id(9901)])).rows[0];assert.equal(sub.status,'canceled');assert.ok(sub.ended_at);

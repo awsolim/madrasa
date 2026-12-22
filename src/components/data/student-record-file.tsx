@@ -21,6 +21,7 @@ import { friendlyErrorMessage } from "@/lib/errors";
 import { invalidatePrivateSnapshots, invalidateQueryPrefix, loadPrivateSnapshot } from "@/lib/query-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/types";
+import { isChildStudent } from "@/lib/student-classification";
 import { cn } from "@/lib/utils";
 import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
 import { downloadStudentHistory } from "@/lib/student-history-export";
@@ -533,7 +534,8 @@ export function FinanceDetailsDrawer({
           {activeTab === "overview" ? <>
             <h3 className="text-sm font-semibold">Student information</h3>
             <dl className="grid grid-cols-2 gap-x-5 gap-y-2 rounded-[16px] border border-[#E1E8EC] bg-[#FAFCFC] p-3">
-              <FinanceRecordFact label="Student type" className="col-span-2">{row.student?.account_type === "child" ? "Child student" : row.student?.account_type ? "Adult student" : "Not recorded"}</FinanceRecordFact>
+              <FinanceRecordFact label="Name" className="col-span-2">{row.student?.full_name || "Not recorded"}</FinanceRecordFact>
+              <FinanceRecordFact label="Student type" className="col-span-2">{isChildStudent(row.student, row.parent) ? "Child student" : row.student?.account_type ? "Adult student" : "Not recorded"}</FinanceRecordFact>
               <FinanceRecordFact label="Age">{displayAge(row.student)}</FinanceRecordFact>
               <FinanceRecordFact label="Gender">{formatStudentDetailGender(row.student?.gender ?? null)}</FinanceRecordFact>
               {row.parent ? <div className="col-span-2 space-y-1 text-sm text-[#52616A]">

@@ -28,7 +28,7 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
     const result = await stripe.invoices.list({ subscription: subscriptionId, limit: 100, expand: ["data.discounts.source.coupon"], ...(startingAfter ? { starting_after: startingAfter } : {}) }, requestOptions());
     observe?.(result.data);
     for (const invoice of result.data) {
-      const coverage = invoiceBillingCoverage(invoice);
+      const coverage = invoiceBillingCoverage(invoice, month?.timeZone);
       const periods = coverage.periods;
       completeLines &&= coverage.complete;
       const periodStart = periods.length ? Math.min(...periods.map(period => period.start)) : invoice.period_start;

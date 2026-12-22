@@ -9,7 +9,7 @@ export const opening={};
 vm.runInNewContext(compile(await readFile(new URL('../../src/lib/finance/opening-tuition.ts',import.meta.url),'utf8')),{exports:opening,Date,Intl,Number,JSON,Error,require:()=>months});
 for(const key of Object.keys(opening)){const original=opening[key];if(typeof original==='function')opening[key]=(...args)=>structuredClone(original(...args));}
 export const coverage={};
-vm.runInNewContext(compile(await readFile(new URL('../../src/lib/finance/invoice-coverage.ts',import.meta.url),'utf8')),{exports:coverage,require:()=>opening});
+vm.runInNewContext(compile(await readFile(new URL('../../src/lib/finance/invoice-coverage.ts',import.meta.url),'utf8')),{exports:coverage,require:name=>name.endsWith("billing-month")?months:opening});
 const rawCoverage=coverage.invoiceBillingCoverage;coverage.invoiceBillingCoverage=(...args)=>structuredClone(rawCoverage(...args));
 const serverCode=compile(await readFile(new URL('../../src/lib/finance/opening-tuition-server.ts',import.meta.url),'utf8'));
 export function serverOpening(stripe={},now){

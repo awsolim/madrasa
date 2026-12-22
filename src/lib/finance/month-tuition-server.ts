@@ -122,7 +122,7 @@ export async function previewMonthTuition(db: DB, programId: string, studentId: 
     for (const invoice of all) {
       if (ignoreOperationId && invoice.metadata?.month_tuition_change_id === ignoreOperationId) continue;
       if (invoice.status === "void") continue;
-      const coverage = invoiceBillingCoverage(invoice);
+      const coverage = invoiceBillingCoverage(invoice, timeZone);
       if (!coverage.complete) throw new Error("Invoice dates or line items could not be fully verified. Individual review is required.");
       const overlap = coverage.periods.some(p => billingMonth(p.start * 1000, timeZone) === selected || (p.start < bounds.end && p.end > bounds.start && billingMonth(p.start * 1000, timeZone) !== billingMonth((p.end - 12 * 3600) * 1000, timeZone)));
       if (!overlap) continue;

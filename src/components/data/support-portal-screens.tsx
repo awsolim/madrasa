@@ -10,10 +10,12 @@ import { isSupportMutation } from "@/lib/support-view/portal-actions";
 import { isSupportPortalPath, supportPortalHref } from "@/lib/support-view/portal-runtime";
 import { navigationEntryState } from "@/lib/navigation-origin";
 import { getCachedSessionSnapshot } from "@/lib/client-cache";
+import { TeacherClassesPage, TeacherDashboardPage, TeacherAccountPage, TeacherStudentsPage, TeacherProgramApplicationsPage, TeacherProgramFinancesPage, TeacherSchedulePage, TeacherInstructorsPage, TeacherAnnouncementPage, TeacherInboxPage } from "@/components/pages/teacher-pages";
 
-export function SupportPortalScreens({ slug }: { slug: string }) {
+export function SupportTeacherScreens({slug}:{slug:string}) { return <SupportPortalScreens slug={slug} teacher />; }
+export function SupportPortalScreens({ slug, teacher = false }: { slug: string; teacher?: boolean }) {
   const query = useSearchParams();
-  const path = query.get("path") || `/m/${slug}/portal/classes`;
+  const path = query.get("path") || `/m/${slug}/${teacher ? "teacher" : "portal"}/classes`;
   useEffect(() => {
     function disableActions() {
       document.querySelectorAll<HTMLButtonElement>("button").forEach(button => {
@@ -48,6 +50,22 @@ export function SupportPortalScreens({ slug }: { slug: string }) {
   },[slug]);
 
   const prefix = `/m/${slug}`;
+  if(teacher) {
+    const classPath=path.match(new RegExp(`^${prefix}/teacher/classes/([^/]+)/(students|applications|finances|schedule|instructors|announcement)$`));
+    let page=<TeacherClassesPage slug={slug} />;
+    if(classPath) {
+      const programId=classPath[1];
+      page=classPath[2]==="students"?<TeacherStudentsPage slug={slug} programId={programId} />
+        :classPath[2]==="applications"?<TeacherProgramApplicationsPage slug={slug} programId={programId} />
+        :classPath[2]==="finances"?<TeacherProgramFinancesPage slug={slug} programId={programId} />
+        :classPath[2]==="schedule"?<TeacherSchedulePage slug={slug} programId={programId} />
+        :classPath[2]==="instructors"?<TeacherInstructorsPage slug={slug} programId={programId} />
+        :<TeacherAnnouncementPage slug={slug} programId={programId} />;
+    } else if(path===`${prefix}/teacher`) page=<TeacherDashboardPage slug={slug} />;
+    else if(path===`${prefix}/teacher/account`) page=<TeacherAccountPage slug={slug} />;
+    else if(path===`${prefix}/teacher/inbox`) page=<TeacherInboxPage slug={slug} />;
+    return <AppChrome slug={slug} section="teacher">{page}</AppChrome>;
+  }
   const program = path.match(new RegExp(`^${prefix}/portal/classes/([^/]+)(?:/(payments|schedule|withdrawal))?$`));
   const publicProgram = path.match(new RegExp(`^${prefix}/programs/([^/]+)(/apply)?$`));
   const request = path.match(new RegExp(`^${prefix}/registration/([^/]+)$`));

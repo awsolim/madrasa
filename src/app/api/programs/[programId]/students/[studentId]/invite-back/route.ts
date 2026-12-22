@@ -85,6 +85,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not prepare the return invitation.";
     await logServerError(db, { source: "programs.students.invite-back", message, context: { programId, studentId } }).catch(() => {});
-    return Response.json({ error: message }, { status: 409, headers });
+    const pending=error instanceof Error && error.name === "PendingReturnTuitionError" && "month" in error;
+    return Response.json({ error: message, ...(pending?{code:"pending_tuition_change",month:error.month}:{}) }, { status: 409, headers });
   }
 }

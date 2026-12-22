@@ -17,7 +17,7 @@ test('a changed earlier payment blocks a stale invitation before another payment
  await assert.rejects(fixture({paid:15000})(),/Earlier payments changed/);
 });
 test('an unfinished tuition change explains which month and where to resolve it without bypassing the blocker',async()=>{
- await assert.rejects(fixture({pending:[{id:'pending',kind:'tuition',month:'2026-12'}]})(),error=>/December 2026/.test(error.message)&&/Manage payments → Adjust month/.test(error.message)&&/recheck or cancel/.test(error.message));
+ await assert.rejects(fixture({pending:[{id:'pending',kind:'tuition',month:'2026-12'}]})(),error=>error.name==="PendingReturnTuitionError"&&error.month==="2026-12"&&/December 2026/.test(error.message));
 });
 test('a pending return is awaiting payment, rather than showing the ended historical subscription',()=>{
  const r={status:'approved',admission_completed_at:null,payment_terms_id:'new',payment_bypassed:false,payment_bypass_external:false};

@@ -1,5 +1,6 @@
 import type Stripe from "stripe";
 import { readOpeningTuitionMetadata, type OpeningTuitionMonth } from "./opening-tuition";
+import { billingMonthBounds } from "./billing-month";
 
 type InvoiceCoverage = { periods: Array<{ start: number; end: number }>; complete: boolean; openingAllocations?: OpeningTuitionMonth[] };
 
@@ -21,7 +22,23 @@ export function subscriptionBillingPeriod(subscription: Stripe.Subscription) {
 }
 
 /** The bridge's positive one-off line carries its exact, shorter tuition dates. */
-export function invoiceBillingCoverage(invoice: Stripe.Invoice): InvoiceCoverage {
+export function invoiceBillingCoverage(invoice: Stripe.Invoice, timeZone?: string): InvoiceCoverage {
+  // The reviewed October correction used a one-time invoice item. Its Stripe
+  // line period is the creation instant; the explicit correction key is the
+  // coverage evidence. Never infer tuition dates from free-form descriptions.
+  const correction = invoice.metadata;
+  const subscriptionOwner = invoice.parent?.subscription_details?.metadata;
+  if (correction?.billing_correction_key === "assiddiq_october_2026_calendar_month") {
+    const lines = invoice.lines.data;
+    const valid = invoice.billing_reason === "manual" && !invoice.lines.has_more && lines.length === 1
+      && lines[0].parent?.type === "invoice_item_details" && invoice.total > 0 && lines[0].amount === invoice.total
+      && Boolean(correction.program_id && correction.student_profile_id)
+      && correction.program_id === subscriptionOwner?.program_id && correction.student_profile_id === subscriptionOwner?.student_profile_id;
+    // This one-time Assiddiq correction predates period metadata. Its reviewed
+    // class timezone was America/Resolute; newer callers pass the class timezone.
+    const bounds = billingMonthBounds("2026-10", timeZone || "America/Resolute");
+    return valid ? { periods: [{ start: bounds.start, end: bounds.end }], complete: true } : { periods: [], complete: false };
+  }
   if (invoice.metadata?.month_tuition_change_id) {
     const start = Number(invoice.metadata.tuition_start), end = Number(invoice.metadata.tuition_end);
     const lines = invoice.lines.data;

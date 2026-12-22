@@ -932,6 +932,7 @@ export type Database = {
         Args: { p_program_id: string; p_teacher_id: string; p_actor_id: string; p_permissions: Json };
         Returns: Json;
       };
+      enrollment_departure_ready: { Args: Record<string,never>; Returns: number };
       is_program_teacher: {
         Args: { check_program_id: string; check_profile_id?: string };
         Returns: boolean;

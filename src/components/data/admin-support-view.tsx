@@ -33,7 +33,7 @@ function SupportFrame({ slug, profileId, viewerId }: { slug: string; profileId: 
     let active = true;
     async function receive(event: MessageEvent) {
       if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow || event.data?.type !== "madrasa:support-read") return;
-      const { requestId, programId, portal } = event.data;
+      const { requestId, programId, portal, financeRead } = event.data;
       if (typeof requestId !== "string" || requestId.length > 80) return;
       const source = event.source as Window;
       if (portal !== true && (portal !== false || typeof programId !== "string" || !supportUuid(programId))) {
@@ -43,7 +43,11 @@ function SupportFrame({ slug, profileId, viewerId }: { slug: string; profileId: 
       try {
         const session = await loadCachedSession();
         if (!active || session?.user.id !== viewerId) throw new Error("Please sign in again.");
-        const query = portal === true ? "portal=1" : `programId=${encodeURIComponent(programId)}`;
+        let query = portal === true ? "portal=1" : `programId=${encodeURIComponent(programId)}`;
+        if(financeRead) {
+          if(portal!==false || !["billing-check","invoice-history","payment-standing","student-activity"].includes(financeRead.kind) || JSON.stringify(financeRead.body).length>4096) throw Error("Invalid account read.");
+          query+=`&financeRead=${financeRead.kind}&payload=${encodeURIComponent(JSON.stringify(financeRead.body))}`;
+        }
         const response = await fetch(`/api/mosques/${encodeURIComponent(slug)}/support-view/${encodeURIComponent(profileId)}?${query}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
         const body = await response.json();
         if (!active || source !== frame.current?.contentWindow) return;

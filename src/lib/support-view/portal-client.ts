@@ -1,5 +1,6 @@
 import type { PortalBundle, PortalRow } from "./portal-types";
 import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
+import { teacherSnapshot } from "./teacher-client";
 
 export const SUPPORT_READ_ONLY = "Actions are unavailable while viewing another account.";
 const denied = () => ({ data: null, error: { message: SUPPORT_READ_ONLY, code: "SUPPORT_READ_ONLY" }, count: null });
@@ -30,6 +31,10 @@ export function createSupportPortalClient(bundle: PortalBundle, slug: string) {
   }
   function snapshot(name: string, args: Record<string, unknown>) {
     if (args.p_slug && args.p_slug !== slug) return denied();
+    if(profile.account_type==="teacher") {
+      const data=teacherSnapshot(bundle,name,args);
+      return data===undefined?denied():{data:structuredClone(data),error:null};
+    }
     const common = { error: null, profile, accountType: profile.account_type, children, enrollments,
       enrollmentTracks: table("enrollment_tracks"), tracks, sessions: table("program_sessions"), links: table("program_track_sessions") };
     let data: unknown;

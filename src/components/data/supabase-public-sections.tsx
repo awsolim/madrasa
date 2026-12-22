@@ -5494,6 +5494,7 @@ export function AdminMembersData({ slug }: { slug: string }) {
               onRequestToggleTeacherCreation={() => setPermissionTarget({ type: "class_creation", member, enabled: !member.can_create_programs })}
               onRequestToggleFinance={(context) => setPermissionTarget({ type: "finance", member, context, enabled: !context.assignment.can_manage_finances })}
               onAssignClass={() => setAssignmentTarget(member)}
+              overlayOpen={Boolean(assignmentTarget || permissionTarget)}
             />
           ))}
         </div>
@@ -5526,6 +5527,7 @@ function AdminMemberRow({
   onRequestToggleTeacherCreation,
   onRequestToggleFinance,
   onAssignClass,
+  overlayOpen = false,
 }: {
   slug: string;
   member: AdminMember;
@@ -5535,8 +5537,13 @@ function AdminMemberRow({
   onRequestToggleTeacherCreation: () => void;
   onRequestToggleFinance: (context: AdminMemberTeacherClassContext) => void;
   onAssignClass: () => void;
+  overlayOpen?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [fileTab, setFileTab] = useState<"info" | "actions">("info");
+  const fileRef = useRef<HTMLDivElement>(null);
+  useModalFocusTrap(fileRef, expanded && !overlayOpen, () => setExpanded(false));
+  useHideMobileChromeWhileMounted(expanded);
   const name = member.profile?.full_name || member.profile?.email || (member.role === "teacher" ? "Assigned teacher" : "Unnamed member");
   const isStudentView = viewType === "student";
   const isChildStudent = isStudentView && (member.profile?.account_type === "child" || Boolean(member.parentProfile));
@@ -5544,7 +5551,7 @@ function AdminMemberRow({
   const enrollmentContexts = member.enrollmentContexts ?? [];
   const teacherClassContexts = member.teacherClassContexts ?? [];
   const childProfiles = member.childProfiles ?? [];
-  const supportProfileId = isChildStudent ? member.parentProfile?.id : member.status !== "linked" && ["parent", "student"].includes(member.profile?.account_type ?? "") ? member.profile_id : null;
+  const supportProfileId = isChildStudent ? member.parentProfile?.id : member.status !== "linked" && ["parent", "student", "teacher"].includes(member.profile?.account_type ?? "") ? member.profile_id : null;
   const activityLabel = !activity
     ? "Activity unavailable"
     : !activity.hasAccount
@@ -5553,29 +5560,22 @@ function AdminMemberRow({
         ? `Last active ${formatMemberActivityDate(activity.lastActiveAt)}`
         : "No activity recorded";
 
-  return (
-    <article>
-      <div className="flex items-center gap-3 py-3">
-        <Avatar src={member.profile?.avatar_url ?? null} name={name} allowPhoto={canHaveProfilePhoto(member.profile?.account_type)} />
-        <div className="min-w-0 flex-1">
-          <h3 className="break-words text-[15px] font-semibold leading-5 text-[#26323A]">{name}</h3>
-          <p className="mt-0.5 text-xs font-medium text-[#7B858C]">{roleLabel} · {member.status === "linked" && member.profile?.account_type !== "child" ? "Account incomplete" : activityLabel}</p>
-          {isChildStudent && member.parentProfile ? <p className="mt-1 break-words text-xs text-[#657178]">Parent: {member.parentProfile.full_name || member.parentProfile.email}</p> : viewType === "parent" && childProfiles.length ? <p className="mt-1 break-words text-xs text-[#657178]">Children: {childProfiles.map(child => child.full_name || "Child").join(", ")}</p> : null}
-        </div>
-        <button
-          type="button"
-          onClick={() => setExpanded((value) => !value)}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#52616A] hover:bg-[#EEF3F5]"
-          aria-expanded={expanded}
-          aria-label={expanded ? "Hide member details" : "Show member details"}
-        >
-          <ChevronIcon expanded={expanded} />
-        </button>
-      </div>
-      <div className={cn("grid transition-[grid-template-rows] duration-200 ease-out", expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
-        <div className="overflow-hidden">
-          <div className="pb-4 pl-0 pr-2">
+  return <>
+    <button type="button" onClick={() => { setFileTab("info"); setExpanded(true); }} className="press-feedback flex min-h-20 w-full items-center gap-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-[#17624F]" aria-label={`Open ${name}'s file`}>
+      <Avatar src={member.profile?.avatar_url ?? null} name={name} allowPhoto={canHaveProfilePhoto(member.profile?.account_type)} />
+      <span className="min-w-0 flex-1"><span className="block break-words text-[15px] font-semibold text-[#26323A]">{name}</span><span className="mt-1 block text-xs text-[#657178]">{roleLabel} · {activityLabel}</span>{isChildStudent && member.parentProfile ? <span className="mt-1 block text-xs text-[#657178]">Parent: {member.parentProfile.full_name || member.parentProfile.email}</span> : null}</span>
+      <span aria-hidden="true" className="text-xl text-[#7B858C]">›</span>
+    </button>
+    {expanded && typeof document !== "undefined" ? createPortal(<div className="fixed inset-0 z-[2147483646] flex justify-center bg-[#26323A]/35">
+      <div ref={fileRef} role="dialog" aria-modal="true" aria-labelledby={`member-file-${member.id}`} tabIndex={-1} className="flex h-full w-full max-w-lg flex-col bg-white text-[#26323A] outline-none">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E1E8EC] px-5 pb-3 pt-[max(12px,env(safe-area-inset-top))]"><h2 id={`member-file-${member.id}`} className="min-w-0 break-words text-lg font-semibold">{name}</h2><button type="button" onClick={() => setExpanded(false)} aria-label="Close member file" className="press-feedback min-h-11 min-w-11 rounded-md text-xl focus-visible:outline-2">×</button></header>
+        <div role="tablist" aria-label="Member file sections" className="grid shrink-0 grid-cols-2 border-b border-[#D6DCE0] px-4">{([['info','Information'],['actions','Actions']] as const).map(([id,label]) => <button key={id} type="button" role="tab" aria-selected={fileTab === id} onClick={() => setFileTab(id)} className={cn("press-feedback min-h-11 border-b-2 text-sm font-semibold focus-visible:outline-2",fileTab === id ? "border-[#17624F] text-[#17624F]" : "border-transparent text-[#657178]")}>{label}</button>)}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 pb-[max(20px,env(safe-area-inset-bottom))]">
+          {fileTab === "info" ? <section className="space-y-4">
+            <h3 className="text-sm font-semibold">{isStudentView ? "Student information" : member.role === "parent" ? "Parent information" : "Member information"}</h3>
             <dl className="grid grid-cols-[minmax(0,1.7fr)_minmax(0,0.85fr)] gap-x-4 gap-y-3 rounded-[18px] bg-[#F7FAFB] px-4 py-3 text-sm">
+              <RequestDetail label="Name" value={name} />
+              <RequestDetail label="Member type" value={roleLabel} />
               <RequestDetail label="Email" value={member.profile?.email} singleLine />
               <RequestDetail label="Phone" value={member.profile?.phone_number} singleLine />
               {member.role === "student" ? (
@@ -5606,8 +5606,7 @@ function AdminMemberRow({
               <RequestDetail label="App account" value={!activity ? "Unavailable" : activity.hasAccount ? "Registered" : "None"} singleLine />
               <RequestDetail label="Last active" value={!activity ? "Unavailable" : activity.lastActiveAt ? formatMemberActivityDate(activity.lastActiveAt) : "No recorded activity"} singleLine />
             </dl>
-            {member.status === "linked" && member.profile?.account_type !== "child" ? <p className="mt-3 border-l-2 border-[#B58122] pl-3 text-sm text-[#815B13]">Account membership incomplete. Listed through class or family records.</p> : null}
-            {supportProfileId ? <TransitionLink href={`/m/${slug}/admin/students/${supportProfileId}/view`} label="View as user" className="press-feedback mt-3 inline-flex min-h-11 items-center rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] hover:bg-[#F0F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">{isChildStudent ? "View parent account" : "View as user"}</TransitionLink> : null}
+
             {isStudentView && member.parentProfile ? (
               <div className="mt-3 rounded-[18px] bg-[#F7FAFB] px-4 py-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-[#7B858C]">Parent</p>
@@ -5615,10 +5614,13 @@ function AdminMemberRow({
                 <p className="mt-1 break-words text-xs font-medium leading-5 text-[#6B747B]">{[member.parentProfile.email, member.parentProfile.phone_number].filter(Boolean).join(" - ") || "No contact details"}</p>
               </div>
             ) : null}
-            {isStudentView ? (
-              <AdminMemberProgramList title="Classes" emptyText="Not enrolled in any classes." enrollmentContexts={enrollmentContexts} />
-            ) : null}
-            {viewType === "parent" ? <AdminMemberChildrenList children={childProfiles} /> : null}
+
+            {viewType === "parent" ? <AdminMemberChildrenList profiles={childProfiles} /> : null}
+            {teacherClassContexts.length ? <section><h3 className="text-sm font-semibold">Assigned classes</h3><div className="mt-2 divide-y divide-[#E6EAED]">{teacherClassContexts.map(context => <div key={context.assignment.id} className="py-3"><p className="text-sm font-semibold">{context.program?.title || "Class"}</p><p className="text-xs text-[#657178]">{titleCase(context.assignment.role)} · {context.assignment.can_manage_finances ? "Finance access" : "No finance access"}</p></div>)}</div></section> : null}
+            {enrollmentContexts.length ? <section><h3 className="text-sm font-semibold">Class files</h3><div className="mt-2 divide-y divide-[#E6EAED]">{enrollmentContexts.map(context => <TransitionLink key={context.enrollment.id} href={`/m/${slug}/admin/programs/${context.enrollment.program_id}/finances?studentId=${encodeURIComponent(member.profile_id)}`} label="Student file" className="press-feedback flex min-h-14 items-center justify-between gap-3 py-3 text-sm font-semibold text-[#17624F]"><span>{context.program?.title || "Class"}<span className="mt-1 block text-xs font-normal text-[#657178]">{titleCase(context.enrollment.status)}</span></span><span aria-hidden="true">›</span></TransitionLink>)}</div></section> : null}
+          </section> : <section className="space-y-3">
+            {supportProfileId ? <TransitionLink href={`/m/${slug}/admin/students/${supportProfileId}/view`} label="View as user" className="press-feedback mt-3 inline-flex min-h-11 items-center rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] hover:bg-[#F0F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">{isChildStudent ? "View parent account" : "View as user"}</TransitionLink> : null}
+
             {member.role === "teacher" ? (
               <AdminMemberTeacherClassList
                 contexts={teacherClassContexts}
@@ -5630,53 +5632,23 @@ function AdminMemberRow({
               />
             ) : null}
             {member.role === "teacher" && !member.synthetic && member.status === "active" && member.profile?.account_type === "teacher" ? <button type="button" onClick={onAssignClass} className="press-feedback mt-3 min-h-11 rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Assign to class</button> : null}
-          </div>
+            {!supportProfileId && member.role !== "teacher" ? <p className="text-sm text-[#657178]">{isChildStudent ? "Open the linked parent account to preview their portal." : "No account actions available."}</p> : null}
+          </section>}
         </div>
       </div>
-    </article>
-  );
+    </div>, document.body) : null}
+  </>;
 }
 
-function AdminMemberProgramList({
-  title,
-  emptyText,
-  enrollmentContexts,
-}: {
-  title: string;
-  emptyText: string;
-  enrollmentContexts: AdminMemberEnrollmentContext[];
-}) {
-  return (
-    <div className="mt-3 rounded-[18px] bg-[#F7FAFB] px-4 py-3">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#7B858C]">{title}</p>
-      {enrollmentContexts.length === 0 ? (
-        <p className="mt-1 text-sm font-semibold text-[#26323A]">{emptyText}</p>
-      ) : (
-        <div className="mt-2 space-y-2">
-          {enrollmentContexts.map((context) => {
-            const trackText = context.tracks.length ? context.tracks.map((track) => track.name).join(", ") : "No track selected";
-            return (
-              <div key={context.enrollment.id} className="min-w-0">
-                <p className="truncate text-sm font-semibold text-[#26323A]">{context.program?.title ?? "Class"}</p>
-                <p className="mt-0.5 truncate text-xs font-medium text-[#6B747B]">{trackText}</p>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AdminMemberChildrenList({ children }: { children: Profile[] }) {
+function AdminMemberChildrenList({ profiles }: { profiles: Profile[] }) {
   return (
     <div className="mt-3 rounded-[18px] bg-[#F7FAFB] px-4 py-3">
       <p className="text-[10px] font-semibold uppercase tracking-wide text-[#7B858C]">Children</p>
-      {children.length === 0 ? (
+      {profiles.length === 0 ? (
         <p className="mt-1 text-sm font-semibold text-[#26323A]">No linked children.</p>
       ) : (
         <div className="mt-2 space-y-2">
-          {children.map((child) => (
+          {profiles.map((child) => (
             <div key={child.id} className="min-w-0">
               <p className="truncate text-sm font-semibold text-[#26323A]">{child.full_name || child.email || "Child"}</p>
               <p className="mt-0.5 truncate text-xs font-medium text-[#6B747B]">
@@ -6392,7 +6364,7 @@ function AdminTeacherPermissionModal({
   const containerRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(containerRef, true, onCancel);
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#26323A]/35 px-5 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-[#26323A]/35 px-5 backdrop-blur-sm">
       <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="w-full max-w-sm rounded-[28px] bg-white p-5 text-[#26323A] shadow-[0_24px_70px_rgba(38,50,58,0.22)] outline-none">
         <div className={cn("flex h-12 w-12 items-center justify-center rounded-full", target.enabled ? "bg-[#E8F7F2] text-[#17624F]" : "bg-[#F3F6F8] text-[#52616A]")}>
           {target.type === "class_creation" ? <PermissionClassIcon /> : <FinanceIcon />}
@@ -6935,7 +6907,7 @@ export async function fetchTeacherPrograms(slug: string): Promise<TeacherProgram
       nextRoleByProgramId[program.id] = assignedRole;
       const permissionRow = (permissionRows ?? []).find((row) => row.program_id === program.id);
       nextPermissionsByProgramId[program.id] = assignedRole === "director"
-        ? { can_view_student_records: true, can_manage_enrollments: true, can_view_applications: true, can_decide_applications: true, can_edit_class: true, can_manage_finances: Boolean(permissionRow?.can_manage_finances), can_announce: true }
+        ? { can_view_student_records: true, can_manage_enrollments: true, can_view_applications: true, can_decide_applications: true, can_edit_class: true, can_manage_finances: true, can_announce: true }
         : { can_view_student_records: Boolean(permissionRow?.can_view_student_records), can_manage_enrollments: Boolean(permissionRow?.can_manage_enrollments), can_view_applications: Boolean(permissionRow?.can_view_applications || permissionRow?.can_decide_applications), can_decide_applications: Boolean(permissionRow?.can_decide_applications), can_edit_class: Boolean(permissionRow?.can_edit_class), can_manage_finances: Boolean(permissionRow?.can_manage_finances), can_announce: permissionRow?.can_announce !== false };
       return true;
     }

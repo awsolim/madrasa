@@ -4,6 +4,7 @@ import type { Database } from "@/lib/supabase/types";
 import type { authorizeSupportView } from "./access";
 import type { PortalBundle, PortalRow } from "./portal-types";
 import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
+import { loadSupportTeacher } from "./teacher-data";
 
 type DB = SupabaseClient<Database>;
 type Context = Awaited<ReturnType<typeof authorizeSupportView>>;
@@ -18,7 +19,9 @@ const ids = (data: PortalRow[], field = "id") => [...new Set(data.flatMap(row =>
 
 // Only explicit, scoped SELECTs. No client-selected SQL, tables, RPCs, filters,
 // JWT signing, SET ROLE, or credentials are accepted by this endpoint.
-export async function loadSupportPortal(db: DB, { mosque, profile }: Context): Promise<PortalBundle> {
+export async function loadSupportPortal(db: DB, context: Context): Promise<PortalBundle> {
+  if(context.profile.account_type === "teacher") return loadSupportTeacher(db,context);
+  const {mosque,profile}=context;
   const tables: PortalBundle["tables"] = {};
   tables.mosques = await rows(db.from("mosques").select("*").eq("id", mosque.id).limit(1), "masjid");
   tables.parent_child_links = profile.account_type === "parent"

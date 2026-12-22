@@ -24,6 +24,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
     const program = await db.from("programs").select("id,title,schedule_timezone").eq("id", programId).eq("mosque_id", context.mosque.id).maybeSingle();
     if (program.error) throw new Error("Could not verify the class.");
     if (!program.data) throw new SupportAccessError("Class not found in this masjid.", 404);
+    const readKind=new URL(request.url).searchParams.get("financeRead");
+    if(readKind) {
+      if(context.profile.account_type!=="teacher") throw new SupportAccessError("Teacher account required.",403);
+      const raw=new URL(request.url).searchParams.get("payload")||"{}";
+      if(raw.length>4096)throw new SupportAccessError("Invalid read.",400);
+      const payload=JSON.parse(raw);
+      const capability=readKind==="student-activity"&&payload.scope==="application"?"can_view_program_applications":"can_manage_program_finances";
+      const allowed=await db.rpc(capability,{check_program_id:programId,check_profile_id:profileId});
+      if(allowed.error||allowed.data!==true)throw new SupportAccessError("This teacher cannot view class finances.",403);
+      if(!["billing-check","invoice-history","payment-standing","student-activity"].includes(readKind))throw new SupportAccessError("Read unavailable.",400);
+      const body=readKind==="billing-check"?{month:payload.month}:{studentProfileId:payload.studentProfileId,invoiceId:payload.invoiceId,financeEventId:payload.financeEventId,scope:payload.scope};
+      const forwarded=new Request(request.url,{method:"POST",headers:{authorization:request.headers.get("authorization")||"","content-type":"application/json"},body:JSON.stringify(body)});
+      // Only these audited read handlers are reachable. The real admin
+      // identity remains unchanged; the target's permission was checked above.
+      const handler=readKind==="billing-check"?await import("@/app/api/programs/[programId]/finance/billing-check/route")
+        :readKind==="invoice-history"?await import("@/app/api/programs/[programId]/finance/invoice-history/route")
+        :readKind==="student-activity"?await import("@/app/api/programs/[programId]/student-activity/route")
+        :await import("@/app/api/programs/[programId]/finance/payment-standing/route");
+      const response=await handler.POST(forwarded,{params:Promise.resolve({programId})});
+      return Response.json(await response.json(),{status:response.status,headers:supportHeaders});
+    }
     const rows = (await ownedFamilySubscriptions(db, programId, profileId)).filter(row => row.mosque_id === context.mosque.id);
     const ids = rows.flatMap(row => row.student_profile_id ? [row.student_profile_id] : []);
     const students = ids.length ? await db.from("profiles").select("id,full_name").in("id", ids) : { data: [], error: null };

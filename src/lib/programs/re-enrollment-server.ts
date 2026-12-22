@@ -9,6 +9,10 @@ import { invoiceBillingCoverage } from "@/lib/finance/invoice-coverage";
 import { paymentHistoryBill, paymentHistoryDetails } from "@/lib/finance/payment-history-server";
 type DB = SupabaseClient<Database>;
 export type ReturnTerms = Database["public"]["Tables"]["program_payment_terms"]["Row"] & { returning_enrollment_id?: string | null; return_context?: unknown };
+class PendingReturnTuitionError extends Error {
+  readonly name = "PendingReturnTuitionError";
+  constructor(message:string,readonly month:string){super(message);}
+}
 const idOf = (v: string | { id: string } | null) => typeof v === "string" ? v : v?.id;
 const canonical = (v: unknown): unknown => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a],[b]) => a.localeCompare(b)).map(([k,value]) => [k,canonical(value)])) : v;
 export async function assertReturnBilling(db: DB, programId: string, studentId: string, enrollmentId: string, currentTermsId?: string) {
@@ -24,7 +28,7 @@ export async function assertReturnBilling(db: DB, programId: string, studentId: 
     const pending=operations.data[0];
     if(pending.kind==="tuition") {
       const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(pending.month)?new Date(`${pending.month}-15T12:00:00Z`).toLocaleDateString("en-CA",{timeZone:"UTC",month:"long",year:"numeric"}):"an earlier month";
-      throw new Error(`An unfinished tuition change for ${month} is blocking this invitation. Open Manage payments → Adjust month, then recheck or cancel that change before inviting the student back.`);
+      throw new PendingReturnTuitionError(`Finish or cancel the ${month} tuition change before sending this invitation.`,pending.month);
     }
     throw new Error("A payment adjustment is still pending. Review it in Manage payments before inviting this student back.");
   }
@@ -69,7 +73,7 @@ async function readReturnCoverage(db: DB, programId: string, studentId: string, 
   const coverage: Array<{ id: string; status: string | null; paidCents: number; refundedCents: number; start: string; end: string }> = [];
   for (const invoice of loaded?.invoices.values() ?? []) {
     if (invoice.status === "void") continue;
-    const dates = invoiceBillingCoverage(invoice);
+    const dates = invoiceBillingCoverage(invoice, timeZone);
     if (!dates.complete || !dates.periods.length) throw new Error("A previous bill has unclear coverage. Review payment history before re-enrollment.");
     if (!dates.periods.some(d => d.start < bounds.end && d.end > bounds.start)) continue;
     if (coverage.length >= 5) throw new Error("This month's previous bills need individual review.");

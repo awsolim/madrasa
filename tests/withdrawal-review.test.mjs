@@ -37,7 +37,10 @@ function fixture(options = {}) {
     },
   };
   const adapters = {
-    '@/lib/stripe/subscriptions': { cancelProgramSubscription: async () => { events.push('cancel'); } },
+    '@/lib/programs/end-enrollment': { endEnrollmentResponse: async (_db,_actor,_program,_student,body,beforeFinalize) => {
+      if(body.action==='preview')return Response.json({previewKey:'reviewed'});
+      events.push('cancel');if(beforeFinalize)await beforeFinalize();return Response.json({ended:true});
+    } },
     '@/lib/supabase/service': { createSupabaseServiceClient: () => db },
     '@/lib/push/send-push': { sendPushNotification: async () => {} },
     '@/lib/email/resend': { getTenantAppUrl: () => 'https://example.test' },
@@ -49,7 +52,7 @@ function fixture(options = {}) {
       if (options.chargeError) throw new Error('Charge unavailable');
       return { paymentIntentId: 'pi_same', charge: { id: 'ch_same', amount: 10000, amount_refunded: options.alreadyRefunded ?? 0 } };
     } },
-    '@/lib/stripe/server': { shouldUseStripeConnect: () => false, getStripe: () => ({ refunds: { create: async () => { events.push('refund'); return { id: 're_test' }; } } }) },
+    '@/lib/stripe/server': { shouldUseStripeConnect: () => false, getStripe: () => ({ refunds: { list:async()=>({data:options.priorRefund?[options.priorRefund]:[]}),create: async (_body,opts) => { events.push('refund',opts.idempotencyKey); return { id: 're_test' }; } } }) },
   };
   const exports = {};
   vm.runInNewContext(compiled, { exports, Response, require: name => {
@@ -108,6 +111,13 @@ test('valid custom refund is validated first and only issued once', async () => 
   assert.equal((await f.review(1000)).status, 200);
   assert.ok(f.events.indexOf('validate-charge') < f.events.indexOf('cancel'));
   assert.equal(f.events.filter(event => event === 'refund').length, 1);
+  assert.ok(f.events.includes('withdrawal-refund:request'));
+});
+
+test('retry reuses a matching issued refund and cannot change that refund amount',async()=>{
+ const priorRefund={id:'re_existing',amount:1000,status:'succeeded',metadata:{withdrawal_request_id:'request'}};
+ const h=fixture({priorRefund,alreadyRefunded:1000});assert.equal((await h.review(1000)).status,200);assert.equal(h.events.includes('refund'),false);
+ const changed=fixture({priorRefund,alreadyRefunded:1000});assert.equal((await changed.review(2000)).status,500);assert.equal(changed.events.includes('cancel'),false);
 });
 
 test('archived classes and already reviewed requests do not change billing', async () => {
