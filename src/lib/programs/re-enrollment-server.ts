@@ -16,11 +16,18 @@ export async function assertReturnBilling(db: DB, programId: string, studentId: 
     db.from("enrollments").select("id,status").eq("id", enrollmentId).eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
     db.from("program_subscriptions").select("*").eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
     db.from("program_payment_terms").select("*").eq("program_id", programId).eq("student_profile_id", studentId).limit(51),
-    db.from("program_cycle_adjustments").select("id").eq("program_id", programId).eq("student_profile_id", studentId).in("status", ["processing", "review", "scheduled"]).limit(1),
+    db.from("program_cycle_adjustments").select("id,kind,month").eq("program_id", programId).eq("student_profile_id", studentId).in("status", ["processing", "review", "scheduled"]).limit(1),
   ]);
   if ([enrollment,local,history,operations].some(r => r.error) || !enrollment.data || !history.data || history.data.length > 50) throw new Error("Previous enrollment and billing could not be verified.");
   if (!["withdrawn", "kicked", "inactive", "cancelled", "canceled"].includes(enrollment.data.status)) throw new Error("This student is already active or is no longer eligible for a return invitation.");
-  if (operations.data?.length) throw new Error("Finish the pending payment adjustment before inviting this student back.");
+  if (operations.data?.length) {
+    const pending=operations.data[0];
+    if(pending.kind==="tuition") {
+      const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(pending.month)?new Date(`${pending.month}-15T12:00:00Z`).toLocaleDateString("en-CA",{timeZone:"UTC",month:"long",year:"numeric"}):"an earlier month";
+      throw new Error(`An unfinished tuition change for ${month} is blocking this invitation. Open Manage payments → Adjust month, then recheck or cancel that change before inviting the student back.`);
+    }
+    throw new Error("A payment adjustment is still pending. Review it in Manage payments before inviting this student back.");
+  }
   const priorTerms = history.data.filter(t => t.id !== currentTermsId);
   if (priorTerms.some(t => t.stripe_payment_intent_id && !t.stripe_subscription_id)) throw new Error("Previous one-time payments need individual coverage review before re-enrollment.");
   const priorLocal = local.data?.payment_terms_id !== currentTermsId ? local.data : null;

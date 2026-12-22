@@ -4,6 +4,7 @@
 import { openingTuitionPlan, parseOpeningTuition, openingTuitionAgreement, type OpeningTuition } from "@/lib/finance/opening-tuition";
 import { EndEnrollmentDialog } from "@/components/data/end-enrollment-dialog";
 import { AdminNotifications } from "@/components/data/admin-notifications";
+import { AssignClassInstructorDialog } from "@/components/data/assign-class-instructor-dialog";
 import { filterAdminMembers, memberClasses, type MemberRoleFilter, type MemberActivityFilter } from "@/lib/admin-member-directory";
 
 import { AccountConnectionError } from "@/components/auth/account-connection-error";
@@ -5207,6 +5208,8 @@ type AdminMemberUsageFilter = MemberActivityFilter;
 
 export function AdminMembersData({ slug }: { slug: string }) {
   const [members, setMembers] = useState<AdminMember[]>([]);
+  const [assignmentPrograms, setAssignmentPrograms] = useState<Program[]>([]);
+  const [assignmentTarget, setAssignmentTarget] = useState<AdminMember | null>(null);
   const [memberActivity, setMemberActivity] = useState<Record<string, AdminMemberActivity>>({});
   const [memberActivityAvailable, setMemberActivityAvailable] = useState(true);
   const [activeType, setActiveType] = useState<MemberRoleFilter>("all");
@@ -5257,12 +5260,14 @@ export function AdminMembersData({ slug }: { slug: string }) {
 
     if (!snapshot) {
       setMembers([]);
+      setAssignmentPrograms([]);
       setLoading(false);
       return;
     }
 
     const membershipRows = snapshot.memberships ?? [];
     const programRows = snapshot.programs ?? [];
+    setAssignmentPrograms(programRows.filter(program => !isClosedClass(program)));
     const teacherAssignmentRows = snapshot.teacherAssignments ?? [];
     const enrollmentRows = snapshot.enrollments ?? [];
     const enrollmentTrackRows = snapshot.enrollmentTracks ?? [];
@@ -5488,6 +5493,7 @@ export function AdminMembersData({ slug }: { slug: string }) {
               busyId={busyId}
               onRequestToggleTeacherCreation={() => setPermissionTarget({ type: "class_creation", member, enabled: !member.can_create_programs })}
               onRequestToggleFinance={(context) => setPermissionTarget({ type: "finance", member, context, enabled: !context.assignment.can_manage_finances })}
+              onAssignClass={() => setAssignmentTarget(member)}
             />
           ))}
         </div>
@@ -5499,6 +5505,14 @@ export function AdminMembersData({ slug }: { slug: string }) {
           onConfirm={() => void confirmPermissionChange()}
         />
       ) : null}
+      {assignmentTarget ? <AssignClassInstructorDialog
+        slug={slug}
+        teacherId={assignmentTarget.profile_id}
+        teacherName={assignmentTarget.profile?.full_name || assignmentTarget.profile?.email || "Teacher"}
+        programs={assignmentPrograms.filter(program => !(assignmentTarget.teacherClassContexts ?? []).some(context => context.program?.id === program.id) && program.director_profile_id !== assignmentTarget.profile_id && program.teacher_profile_id !== assignmentTarget.profile_id)}
+        onClose={() => setAssignmentTarget(null)}
+        onAssigned={message => { setAssignmentTarget(null); setToast({ message, tone: "success" }); void loadMembers(); }}
+      /> : null}
     </section>
   );
 }
@@ -5511,6 +5525,7 @@ function AdminMemberRow({
   busyId,
   onRequestToggleTeacherCreation,
   onRequestToggleFinance,
+  onAssignClass,
 }: {
   slug: string;
   member: AdminMember;
@@ -5519,6 +5534,7 @@ function AdminMemberRow({
   busyId: string | null;
   onRequestToggleTeacherCreation: () => void;
   onRequestToggleFinance: (context: AdminMemberTeacherClassContext) => void;
+  onAssignClass: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const name = member.profile?.full_name || member.profile?.email || (member.role === "teacher" ? "Assigned teacher" : "Unnamed member");
@@ -5613,6 +5629,7 @@ function AdminMemberRow({
                 onToggleFinance={onRequestToggleFinance}
               />
             ) : null}
+            {member.role === "teacher" && !member.synthetic && member.status === "active" && member.profile?.account_type === "teacher" ? <button type="button" onClick={onAssignClass} className="press-feedback mt-3 min-h-11 rounded-md border border-[#C7D6D1] px-4 text-sm font-semibold text-[#17624F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Assign to class</button> : null}
           </div>
         </div>
       </div>

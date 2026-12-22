@@ -24,6 +24,7 @@ function harness({active=true,hidden=false,readFails=false,counts={attentionCoun
     if(name.endsWith('/workspace-navigation'))return{useWorkspacePathname:()=>active?'/m/demo/admin/masjid':'/m/demo/admin/programs',useWorkspaceRouter:()=>({replace:href=>{routes.push(href);query=href.split('?')[1]||'';}})};
     if(name.endsWith('/use-notification-counts'))return{useSessionUserId:()=> 'admin',useAdminNotificationCounts:()=>counts};
     if(name.endsWith('/use-refresh-on-return'))return{useRefreshOnReturn(){}};
+    if(name.endsWith('/use-notification-read-on-leave'))return{useNotificationReadOnLeave(){}};
     if(name.endsWith('/notifications/inbox'))return{markNotificationsSeen:async(user,keys)=>{calls.push([user,keys]);return !readFails;}};
     if(name.endsWith('/notifications/admin'))return{mergeAdminNotifications};
     if(name.endsWith('/query-cache'))return{invalidateQueryPrefix:prefix=>calls.push(['invalidate',prefix]),useCachedQuery:()=>({data:{items:[item],hasMore:false,nextCursor:null},refetch:async()=>{}})};

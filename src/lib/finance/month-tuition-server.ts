@@ -163,6 +163,7 @@ export async function applyMonthTuitionChange(db: DB, record: CycleAdjustmentRec
   if (record.status === "cancelled") throw new Error("This change was cancelled. Reopen the month before making another change.");
   const claimed = await db.rpc("claim_month_tuition_change", { p_id: record.id });
   if (claimed.error || !claimed.data) throw new Error("This change is still processing. Recheck it shortly.");
+  try {
   const change = record.tuition_change as unknown as MonthTuitionChange;
   const stripe = getStripe(), options = adjustmentOptions(record.stripe_account_id);
   const key = (step: string) => ({ ...options, idempotencyKey: `tuition:${record.id}:${step}` });
@@ -213,8 +214,9 @@ export async function applyMonthTuitionChange(db: DB, record: CycleAdjustmentRec
     if (baseline.tuitionCents !== change.tuitionCents || baseline.customerId !== change.customerId || baseline.subscriptionId !== change.subscriptionId) throw new Error("Earlier tuition changed while this request was prepared. Recheck or cancel the unfinished change.");
     providerRef = invoice.id;
   } else {
-    // Force zero post-payment credit/refund allocations. If the parent pays
-    // concurrently, Stripe rejects instead of crediting/refunding their money.
+    // Only reduce unpaid tuition. Stripe rejects explicit zero refund amounts;
+    // omit post-payment allocations entirely. If payment races this request,
+    // their absent allocations cannot satisfy a positive post_payment_amount.
     for (const step of change.credits) {
       const invoice = await stripe.invoices.retrieve(step.invoiceId, {}, options);
       if (idOf(invoice.customer) !== change.customerId || idOf(invoice.parent?.subscription_details?.subscription) !== change.subscriptionId) throw new Error("Invoice ownership changed.");
@@ -225,7 +227,9 @@ export async function applyMonthTuitionChange(db: DB, record: CycleAdjustmentRec
         const original = change.invoices.find(i => i.id === invoice.id)!;
         if (!["open", "uncollectible"].includes(invoice.status ?? "") || invoice.amount_paid !== original.paidCents || invoice.amount_remaining !== original.remainingCents) throw new Error("This invoice changed or was paid. Review it before reducing tuition.");
         await assertNoPaymentInFlight(stripe, invoice.id, options);
-        note = await stripe.creditNotes.create({ invoice: invoice.id, amount: step.amountCents, credit_amount: 0, refund_amount: 0, out_of_band_amount: 0,
+        const preview=await stripe.creditNotes.preview({invoice:invoice.id,amount:step.amountCents},options);
+        if(preview.pre_payment_amount!==step.amountCents||preview.post_payment_amount!==0) throw new Error("The bill was paid or changed. Review it before reducing tuition.");
+        note = await stripe.creditNotes.create({ invoice: invoice.id, amount: step.amountCents,
           reason: "order_change", memo: record.reason, metadata: { month_tuition_change_id: record.id } }, key(`credit:${invoice.id}`));
       }
       if (note.amount !== step.amountCents || note.post_payment_amount !== 0) throw new Error("Credit confirmation needs individual review.");
@@ -236,6 +240,12 @@ export async function applyMonthTuitionChange(db: DB, record: CycleAdjustmentRec
   }
   const saved = await db.from("program_cycle_adjustments").update({ status: "applied", provider_ref: providerRef, applied_at: new Date().toISOString(), lease_until: null }).eq("id", record.id).eq("status", "processing");
   if (saved.error) throw new Error("The change is still being checked. Reopen it to confirm the result.");
+  } catch(error) {
+    // A failed request has finished holding its lease. Keep the operation and
+    // provider evidence intact, but allow an immediate recheck or cancellation.
+    await db.from("program_cycle_adjustments").update({lease_until:null}).eq("id",record.id).eq("status","processing");
+    throw error;
+  }
 }
 
 /** Cancel only unfinished work. Issued credits are kept, never silently reversed. */

@@ -928,6 +928,10 @@ export type Database = {
         Args: { check_mosque_id: string; allowed_roles: string[]; check_profile_id?: string };
         Returns: boolean;
       };
+      admin_assign_class_instructor: {
+        Args: { p_program_id: string; p_teacher_id: string; p_actor_id: string; p_permissions: Json };
+        Returns: Json;
+      };
       is_program_teacher: {
         Args: { check_program_id: string; check_profile_id?: string };
         Returns: boolean;

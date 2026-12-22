@@ -7,6 +7,7 @@ import { TransitionLink } from "@/components/layout/transition-link";
 import { useWorkspacePathname, useWorkspaceRouter } from "@/components/layout/workspace-navigation";
 import { useAdminNotificationCounts, useSessionUserId } from "@/hooks/use-notification-counts";
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return";
+import { useNotificationReadOnLeave } from "@/hooks/use-notification-read-on-leave";
 import { markNotificationsSeen } from "@/lib/notifications/inbox";
 import { mergeAdminNotifications, type AdminNotification, type AdminNotificationPage } from "@/lib/notifications/admin";
 import { invalidateQueryPrefix, useCachedQuery } from "@/lib/query-cache";
@@ -91,18 +92,23 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
   const [readError, setReadError] = useState(false);
   const [review, setReview] = useState<{ programId: string; requestId: string } | null>(null);
   const failedKeys = useRef(new Set<string>());
+  const listRef = useRef<HTMLDivElement>(null);
   const lastPage = tail && tail.source === data ? tail.page : data;
   const items = useMemo(() => mergeAdminNotifications(data?.items ?? [], tail && tail.source === data ? tail.page.items : []), [data, tail]);
   const persistSeen = useCallback((keys: string[]) => {
     if (!keys.length) return;
     setSeen(current => new Set([...current,...keys]));
-    void markNotificationsSeen(userId, keys).then(ok => {
-      if (ok) { keys.forEach(key => failedKeys.current.delete(key)); setReadError(failedKeys.current.size > 0); return; }
+    const failed = () => {
       keys.forEach(key => failedKeys.current.add(key));
       setSeen(current => new Set([...current].filter(key => !keys.includes(key))));
       setReadError(true);
-    });
-  }, [userId]);
+    };
+    void markNotificationsSeen(userId, keys).then(ok => {
+      if (ok) { keys.forEach(key => failedKeys.current.delete(key)); setReadError(failedKeys.current.size > 0); invalidateQueryPrefix(`admin-notifications:${slug}:${userId}:`); return; }
+      failed();
+    }).catch(failed);
+  }, [userId, slug]);
+  useNotificationReadOnLeave({active,paused:Boolean(review),root:listRef,content:items,onLeave:persistSeen});
   const refresh = useCallback(async () => {
     await refetch();
     window.dispatchEvent(new Event("tareeqah:notifications-changed"));
@@ -122,7 +128,7 @@ function AdminNotificationList({ slug, userId, filter }: { slug: string; userId:
     {error ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t load notifications. <button type="button" onClick={() => void refresh()} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
     {!data && !error ? <p role="status" className="flex items-center gap-2 py-5 text-sm text-[#657178]"><span className="h-4 w-4 animate-spin rounded-full border-2 border-[#D5DFDA] border-t-[#17624F]" />Loading notifications…</p> : null}
     {readError ? <p role="alert" className="text-sm text-[#845A1E]">Couldn’t save read status. <button type="button" onClick={() => { setReadError(false); persistSeen([...failedKeys.current]); }} className="min-h-10 px-1 font-medium underline">Retry</button></p> : null}
-    <div className="divide-y divide-[#DCE4E0]">{items.map(item => <AdminNotificationRow key={item.key} item={item} unread={item.unread && !seen.has(item.key)} slug={slug} onRead={() => { if (item.unread && !seen.has(item.key)) persistSeen([item.key]); }} onApplication={() => setReview({ programId: item.programId, requestId: item.requestId! })} />)}</div>
+    <div ref={listRef} className="divide-y divide-[#DCE4E0]">{items.map(item => <AdminNotificationRow key={item.key} item={item} unread={item.unread && !seen.has(item.key)} slug={slug} onRead={() => { if (item.unread && !seen.has(item.key)) persistSeen([item.key]); }} onApplication={() => setReview({ programId: item.programId, requestId: item.requestId! })} />)}</div>
     {data && !items.length ? <p className="py-6 text-center text-sm text-[#657178]">{filter === "attention" ? "Nothing needs attention right now." : "No recent activity."}</p> : null}
     {moreError ? <p role="alert" className="text-sm text-[#845A1E]">{moreError}</p> : null}
     {lastPage?.hasMore ? <button type="button" disabled={loadingMore} onClick={() => void loadMore()} className="press-feedback min-h-11 w-full rounded-md border border-[#CDD8D2] px-4 text-sm font-semibold text-[#17624F] focus-visible:outline-2 disabled:opacity-50">{loadingMore ? "Loading…" : "Load more"}</button> : null}
