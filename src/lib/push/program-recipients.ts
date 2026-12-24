@@ -105,8 +105,12 @@ export async function getProgramLeadershipProfileIds(
   const { data: admins, error } = await supabase.from("mosque_memberships")
     .select("profile_id").eq("mosque_id", program.mosque_id).eq("role", "admin").eq("status", "active");
   if (error) throw new Error(error.message);
+  const { data: directors, error: directorError } = await supabase.from("program_teachers")
+    .select("teacher_profile_id").eq("program_id", program.id).eq("role", "director").not("teacher_profile_id", "is", null);
+  if (directorError) throw new Error(directorError.message);
   return Array.from(new Set([
     program.director_profile_id ?? program.teacher_profile_id,
+    ...(directors ?? []).map(row => row.teacher_profile_id),
     ...(admins ?? []).map((row) => row.profile_id),
   ].filter((id): id is string => Boolean(id))));
 }

@@ -651,6 +651,9 @@ export type Database = {
           recipient_profile_id?: string | null;
           lease_until?: string | null;
           notifications_sent_at?: string | null;
+          staff_response_notified_key?: string | null;
+          staff_response_deliveries?: Json;
+          staff_response_lease_until?: string | null;
           id: string;
           program_id: string;
           enrollment_id: string;

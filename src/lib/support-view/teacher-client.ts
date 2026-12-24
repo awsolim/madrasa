@@ -1,4 +1,5 @@
 import type { PortalBundle, PortalRow } from "./portal-types";
+import { scheduleResponseKey, scheduleResponseNotice, scheduleResponseOutcome } from "@/lib/programs/schedule-response";
 
 // Build the same read models consumed by the production teacher components.
 // Data is already scoped to this teacher on the server; unknown RPCs fail closed.
@@ -43,6 +44,28 @@ export function teacherSnapshot(
     tracks = of("program_tracks"),
     enrollments = of("enrollments"),
     requests = of("enrollment_requests");
+  const scheduleResponses = t("program_track_switch_requests").flatMap(c => {
+    const program = programs.find(p => p.id === c.program_id);
+    if (!program || !director(program)) return [];
+    const source = { id: String(c.id), status: String(c.status), effective_at: c.effective_at ? String(c.effective_at) : null, change_details: c.change_details };
+    const outcome = scheduleResponseOutcome(source);
+    if (!outcome) return [];
+    const details = c.change_details as Record<string, unknown>;
+    const enrollment = t("enrollments").find(e => e.id === c.enrollment_id);
+    const superseded = t("program_track_switch_requests").some(later => {
+      const d = later.change_details as Record<string, unknown> | null;
+      return later.id !== c.id && later.enrollment_id === c.enrollment_id && ["scheduled", "applied"].includes(String(later.status)) && d?.attendanceAppliedAt && Date.parse(String(d.attendanceAppliedAt)) > Date.parse(String(c.decided_at || c.requested_at));
+    });
+    const unresolved = enrollment?.status === "active" && !superseded;
+    const notice = scheduleResponseNotice(source, outcome);
+    const needsAction = unresolved && (outcome === "review" || (outcome === "declined" && details.attendanceOnAcceptance === true));
+    const createdAt = String((outcome === "review" && details.errorAt) || (outcome === "switched" && details.attendanceAppliedAt) || c.decided_at || c.requested_at);
+    if (!needsAction && Date.parse(createdAt) < Date.now() - 90 * 86400000) return [];
+    return [{ key: scheduleResponseKey(String(c.id), outcome), kind: "schedule", programId: c.program_id, studentId: c.student_profile_id, requestId: c.id,
+      title: notice.title, classTitle: program.title,
+      message: outcome === "declined" && details.attendanceOnAcceptance && !unresolved ? "Departure or a later schedule change has resolved this response." : outcome === "review" && !unresolved ? "This enrollment is no longer active." : notice.message,
+      createdAt, needsAction, destination: `/teacher/classes/${c.program_id}/finances?studentId=${c.student_profile_id}${outcome === "review" ? `&scheduleChangeId=${c.id}` : ""}&from=schedule-response&scheduleResponse=${outcome}` }];
+  });
   const capabilities = {
     canViewStudentRecords: can("can_view_student_records"),
     canManageEnrollments: can("can_manage_enrollments"),
@@ -119,6 +142,7 @@ export function teacherSnapshot(
       instructorRows: t("program_teachers"),
       trackRows: t("program_tracks"),
       trackSwitchRows: t("program_track_switch_requests"),
+      scheduleResponseItems: scheduleResponses,
       students: people,
       parents: people,
       authors: people,
@@ -132,8 +156,8 @@ export function teacherSnapshot(
       noteCount: 0,
       requestCount: t("enrollment_requests").filter(
         (r) => r.status === "pending",
-      ).length,
-      actionRequired: false,
+      ).length + scheduleResponses.filter(i => i.needsAction || !t("teacher_notification_state").some(s => s.notification_key === i.key && (s.seen_at || s.dismissed_at))).length,
+      actionRequired: scheduleResponses.some(i => i.needsAction),
     };
   if (!p) return undefined;
   const common = {

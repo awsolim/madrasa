@@ -1,5 +1,5 @@
 export type AdminNotification = {
-  key: string; kind: "application" | "withdrawal" | "instructor" | "payment";
+  key: string; kind: "application" | "withdrawal" | "instructor" | "payment" | "schedule";
   programId: string; studentId: string | null; requestId: string | null;
   title: string; classTitle: string; message: string; createdAt: string;
   needsAction: boolean; destination: string; unread: boolean;

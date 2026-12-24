@@ -33,6 +33,19 @@ before(async()=>{
   await db.exec(migration);await db.exec(migration);
   const controls=await readFile(new URL('../supabase/migrations/20261203060441_admin_notification_read_controls.sql',import.meta.url),'utf8');
   await db.exec(controls);await db.exec(controls);
+  await db.exec(`create role service_role;
+    alter table programs add column director_profile_id uuid,add column teacher_profile_id uuid,add column schedule_timezone text default 'UTC',add column is_active boolean default true;
+    create table program_teachers(program_id uuid,teacher_profile_id uuid,role text);
+    create table enrollments(id uuid primary key,status text);
+    create table program_track_switch_requests(id uuid primary key,program_id uuid,enrollment_id uuid,student_profile_id uuid,status text,change_details jsonb,effective_at timestamptz,decided_at timestamptz,requested_at timestamptz default now());
+    create function get_teacher_inbox_snapshot(text,uuid default null) returns jsonb language sql as $$select '{"trackSwitchRows":[]}'::jsonb$$;
+    create function get_notification_counts_before_schedule_changes(text,text) returns jsonb language sql as $$select jsonb_build_object('requestCount',3+(select count(*) from program_track_switch_requests c where c.change_details is not null and not exists(select 1 from teacher_notification_state s where s.user_id=auth.uid() and s.seen_at is not null and s.notification_key='track-switch:'||c.id||':'||c.status||':'||(to_jsonb(c.requested_at)#>>'{}'))),'actionRequired',false)$$;
+    create function get_notification_counts(text,text) returns jsonb language sql as $$select get_notification_counts_before_schedule_changes($1,$2)$$;
+    grant select on all tables in schema public to authenticated;
+    grant select,update on all tables in schema public to service_role;
+  `);
+  const responses=await readFile(new URL('../supabase/migrations/20261224053857_schedule_response_notifications.sql',import.meta.url),'utf8');
+  await db.exec(responses);await db.exec(responses);
   await uid(1);
 });
 after(()=>db.close());
@@ -103,4 +116,70 @@ test('view unread totals explain the badge; mark all read clears unpaginated his
     await uid(3);await assert.rejects(db.query("select mark_admin_notifications_read('demo')"),/access required/);
   } finally {await db.exec('reset role');await uid(1);}
   assert.equal((await db.query("select has_function_privilege('anon','mark_admin_notifications_read(text)','execute') as ok")).rows[0].ok,false);
+});
+
+test('schedule responses notify only the correct leadership, distinguish outcomes and remain actionable after reading',async()=>{
+  await uid(1);
+  await db.query('update programs set director_profile_id=$1 where id=$2',[id(2),id(20)]);
+  await db.query("insert into enrollments values($1,'active'),($2,'active'),($3,'active')",[id(80),id(81),id(82)]);
+  const details={studentName:'Child',attendanceOnAcceptance:true,priceChanged:true,amountCents:10000,timeZone:'UTC'};
+  for(const [n,enrollment,status,extra] of [[90,80,'declined',{}],[91,81,'scheduled',{attendanceAppliedAt:'2026-12-23T20:00:00Z'}],[92,82,'processing',{error:'Provider unavailable'}]]) {
+    await db.query("insert into program_track_switch_requests(id,program_id,enrollment_id,student_profile_id,status,change_details,effective_at,decided_at) values($1,$2,$3,$4,$5,$6,'2027-01-01T00:00:00Z',now())",[id(n),id(20),id(enrollment),id(4),status,JSON.stringify({...details,...extra})]);
+  }
+  const attention=(await feed()).items.filter(i=>i.kind==='schedule');
+  assert.equal(attention.length,2);assert.ok(attention.some(i=>/won’t continue/.test(i.title)));
+  const decline=attention.find(i=>i.requestId===id(90));assert.match(decline.message,/Enrollment and billing are still active/);
+  assert.match(decline.destination,/^\/admin\/programs\/.*studentId=/);assert.match(decline.destination,/scheduleResponse=declined/);
+  assert.ok(attention.some(i=>i.destination.includes('scheduleChangeId=')&&i.destination.includes('scheduleResponse=review')));
+  await db.query('insert into teacher_notification_state(user_id,notification_key,seen_at,dismissed_at) values($1,$2,now(),now())',[id(1),decline.key]);
+  assert.ok((await feed()).items.some(i=>i.key===decline.key));
+  const switched=(await feed('recent')).items.find(i=>i.requestId===id(91));
+  assert.match(switched.title,/has switched to both days/);assert.match(switched.message,/\$100.00 on January 1, 2027/);
+  assert.equal((await feed()).items.some(i=>i.requestId===id(91)),false);
+  await uid(2);
+  const teacher=(await db.query("select get_teacher_inbox_snapshot('demo') as snapshot")).rows[0].snapshot;
+  assert.equal(teacher.scheduleResponseItems.length,3);assert.ok(teacher.scheduleResponseItems.every(i=>i.destination.startsWith('/teacher/classes/')));
+  const counts=(await db.query("select get_notification_counts('demo','teacher') as counts")).rows[0].counts;
+  assert.equal(counts.requestCount,6);assert.equal(counts.actionRequired,true);
+  for(const actor of [null,3,4]) {await uid(actor);assert.equal((await db.query("select count(*)::int n from schedule_response_items('demo')")).rows[0].n,0);}
+  await uid(1);
+});
+
+test('withdrawal or a later completed switch resolves decline attention without deleting history',async()=>{
+  await db.query("update enrollments set status='withdrawn' where id=$1",[id(80)]);
+  assert.equal((await feed()).items.some(i=>i.requestId===id(90)),false);
+  assert.match((await feed('recent')).items.find(i=>i.requestId===id(90)).message,/resolved/);
+  await db.query("update enrollments set status='active' where id=$1",[id(80)]);
+  await db.query("insert into program_track_switch_requests(id,program_id,enrollment_id,student_profile_id,status,change_details,effective_at,decided_at) select $1,program_id,enrollment_id,student_profile_id,'applied',change_details||jsonb_build_object('attendanceAppliedAt',(now()+interval '1 second')::text),effective_at,now() from program_track_switch_requests where id=$2",[id(93),id(90)]);
+  assert.equal((await feed()).items.some(i=>i.requestId===id(90)),false);
+});
+
+test('service-only receipt queue is idempotent, requeues a changed outcome, and never changes enrollment or family delivery',async()=>{
+  for(const fn of ['schedule_response_delivery_queue()','mark_schedule_response_notified(uuid,text)','claim_schedule_response(uuid,text)','record_schedule_response_delivery(uuid,text,uuid)']) {
+    for(const role of ['anon','authenticated']) assert.equal((await db.query('select has_function_privilege($1,$2,\'execute\') as ok',[role,fn])).rows[0].ok,false);
+  }
+  const queue=async()=>(await db.query('select schedule_response_delivery_queue() as q')).rows[0].q;
+  assert.equal((await queue()).length,2);
+  const item=(await queue()).find(i=>i.change.id===id(91));assert.ok(item);
+  const claim=async()=>(await db.query('select claim_schedule_response($1,$2) ok',[id(91),item.key])).rows[0].ok;
+  assert.equal(await claim(),true);assert.equal(await claim(),false);
+  assert.equal((await queue()).some(i=>i.change.id===id(91)),false);
+  assert.equal((await db.query('select record_schedule_response_delivery($1,$2,$3) ok',[id(91),item.key,id(1)])).rows[0].ok,true);
+  const ack=async(key)=>(await db.query('select mark_schedule_response_notified($1,$2) as ok',[id(91),key])).rows[0].ok;
+  assert.equal(await ack('wrong'),false);assert.equal(await ack(item.key),true);assert.equal(await ack(item.key),false);
+  await db.query("update program_track_switch_requests set status='applied' where id=$1",[id(91)]);
+  assert.equal((await queue()).some(i=>i.change.id===id(91)),false);
+  await db.query("update program_track_switch_requests set status='review' where id=$1",[id(91)]);
+  assert.ok((await queue()).some(i=>i.change.id===id(91)&&i.outcome==='review'));
+  assert.equal((await db.query('select status from enrollments where id=$1',[id(81)])).rows[0].status,'active');
+});
+
+test('browser clients cannot forge delivery markers, while default legacy request fields remain compatible',async()=>{
+  await db.exec('grant insert,update on program_track_switch_requests to authenticated;set role authenticated');
+  try {
+    await assert.rejects(db.query("insert into program_track_switch_requests(id,staff_response_lease_until) values($1,now()+interval '1 year')",[id(94)]),/managed by the server/);
+    await assert.rejects(db.query("insert into program_track_switch_requests(id,staff_response_deliveries) values($1,'{\"forged\":true}')",[id(94)]),/managed by the server/);
+    await assert.rejects(db.query("update program_track_switch_requests set staff_response_notified_key='forged' where id=$1",[id(91)]),/managed by the server/);
+    await db.query("insert into program_track_switch_requests(id,status) values($1,'pending')",[id(94)]);
+  } finally {await db.exec('reset role');}
 });

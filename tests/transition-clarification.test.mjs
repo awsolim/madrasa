@@ -45,6 +45,7 @@ test('the existing internal worker requires its secret, explicit confirmation an
   if(n.endsWith('/finance/auth'))return{requireProgramFinanceAccess:async()=>({ok:true})};
   if(n.endsWith('/support-view/uuid'))return{supportUuid:v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v)};
   if(n.endsWith('/programs/schedule-changes'))return{sendTransitionClarification:async(_db,program,id,actor)=>{calls.push({program,id,actor});return{state:'sent'}},maintainScheduleChanges(){throw Error('Do not run unrelated maintenance');}};
+  if(n.endsWith('/programs/schedule-response-delivery'))return{deliverScheduleResponses:async()=>{throw Error('Not part of clarification delivery');}};
   if(n.endsWith('/programs/lifecycle')||n.endsWith('/monitoring/log-error'))return{};throw Error(n);
  }});
  const id='11111111-1111-1111-1111-111111111111',body={action:'clarify_schedule_transition',confirmed:true,programId:id,actorId:id,changeIds:[id]};

@@ -6,6 +6,7 @@ import { maintainScheduleChanges, sendTransitionClarification } from "@/lib/prog
 import { requireProgramEnrollmentAccess } from "@/lib/programs/auth";
 import { requireProgramFinanceAccess } from "@/lib/finance/auth";
 import { supportUuid } from "@/lib/support-view/uuid";
+import { deliverScheduleResponses } from "@/lib/programs/schedule-response-delivery";
 
 export const runtime = "nodejs";
 
@@ -33,6 +34,9 @@ export async function POST(request: Request) {
   const start = Date.now();
   await maintainScheduleChanges(db).catch(async error => {
     await logServerError(db,{source:"program.schedule-change.maintenance",message:error instanceof Error?error.message:"Schedule maintenance failed.",context:{}});
+  });
+  await deliverScheduleResponses(db).catch(async error => {
+    await logServerError(db, { source: "program.schedule-response.notifications", message: error instanceof Error ? error.message : "Staff notifications failed.", context: {} });
   });
   // pg_cron owns access finalization independently of the web deployment.
   // This worker only resumes unfinished operations and delivers notifications.

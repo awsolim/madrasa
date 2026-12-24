@@ -41,6 +41,7 @@ export type ChangeDetails = {
   newPriceId?: string;
   configured?: boolean;
   error?: string;
+  errorAt?: string;
 };
 export type ScheduleChange = Omit<
   RequestRow,
@@ -885,7 +886,7 @@ export async function processScheduleChange(db: DB, id: string) {
             c.status !== "cancelling"
           ? { status: "processing" }
           : {}),
-      change_details: { ...d, error: message },
+      change_details: { ...d, error: message, errorAt: new Date().toISOString() },
       lease_until: review
         ? null
         : new Date(Date.now() + 5 * 60_000).toISOString(),

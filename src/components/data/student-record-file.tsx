@@ -366,6 +366,7 @@ export function FinanceDetailsDrawer({
   billingCheck: initialBillingCheck,
   initialPaymentHistory,
   initialTab = "overview",
+  scheduleChangeId,
   focusInvoiceId,
   financeEventId,
   canViewFinances = true,
@@ -379,6 +380,7 @@ export function FinanceDetailsDrawer({
   billingCheck?: BillingCheck;
   initialPaymentHistory?: FinanceChargeRow[] | null;
   initialTab?: "overview" | "history" | "finances" | "actions";
+  scheduleChangeId?: string | null;
   focusInvoiceId?: string | null;
   financeEventId?: string | null;
   canViewFinances?: boolean;
@@ -410,7 +412,7 @@ export function FinanceDetailsDrawer({
   const [canInviteBack, setCanInviteBack] = useState(false);
   const [inviteBackOpen, setInviteBackOpen] = useState(false);
   const [returnInvited, setReturnInvited] = useState(false);
-  const [scheduleChangeOpen, setScheduleChangeOpen] = useState(false);
+  const [scheduleChangeOpen, setScheduleChangeOpen] = useState(Boolean(scheduleChangeId));
   useEffect(() => {
     if (!canManageEnrollments || isCurrentEnrollmentStatus(row.enrollment.status)) return;
     let active = true;
@@ -612,7 +614,7 @@ export function FinanceDetailsDrawer({
           </div> : null}
           {reminderMessage ? <p role="status" className="text-sm text-[#52616A]">{reminderMessage}</p> : null}
           {inviteBackOpen ? <InviteBackDialog programId={program.id} studentId={studentProfileId} onClose={() => setInviteBackOpen(false)} onSent={message => { setReturnInvited(true); setReminderMessage(message); }} /> : null}
-          {scheduleChangeOpen ? <ScheduleChangeDialog programId={program.id} studentId={studentProfileId} onClose={() => setScheduleChangeOpen(false)} onSaved={() => setStandingVersion(v => v + 1)} /> : null}
+          {scheduleChangeOpen ? <ScheduleChangeDialog programId={program.id} studentId={studentProfileId} requestId={scheduleChangeId || undefined} onClose={() => setScheduleChangeOpen(false)} onSaved={() => setStandingVersion(v => v + 1)} /> : null}
           {adjustmentOpen ? <MonthTuitionDialog programId={program.id} studentId={studentProfileId} studentName={row.student?.full_name || "Student"} timeZone={timeZone} onClose={() => setAdjustmentOpen(false)} onSaved={() => { setStandingLoaded(false); setStandingVersion(v => v + 1); }} /> : null}
           {reminderOpen ? <PaymentReminderDialog programId={program.id} studentIds={[studentProfileId]} invoiceId={reminderInvoiceId ?? undefined} timeZone={timeZone} onClose={() => { setReminderOpen(false); setReminderInvoiceId(null); }} onSent={message => { setReminderMessage(message); setStandingVersion(v => v + 1); }} /> : null}
         </div>

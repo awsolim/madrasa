@@ -319,7 +319,8 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
           row={detailsTarget}
           program={program}
           billingCheck={detailsBillingCheck}
-          initialTab={searchParams.get("from") === "students" ? "overview" : "finances"}
+          initialTab={searchParams.get("from") === "schedule-response" ? searchParams.get("scheduleResponse") === "switched" ? "history" : "actions" : searchParams.get("from") === "students" ? "overview" : "finances"}
+          scheduleChangeId={searchParams.get("scheduleChangeId")}
           focusInvoiceId={searchParams.get("invoiceId")}
           financeEventId={searchParams.get("financeEventId")}
           childDialogOpen={Boolean(actionTarget || removeTarget)}
@@ -339,6 +340,9 @@ export function ProgramFinancesData({ slug, programId, mode = "teacher" }: { slu
               nextParams.delete("studentId");
               nextParams.delete("invoiceId");
               nextParams.delete("financeEventId");
+              nextParams.delete("scheduleChangeId");
+              nextParams.delete("scheduleResponse");
+              if (nextParams.get("from") === "schedule-response") nextParams.delete("from");
               const query = nextParams.toString();
               router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
             }

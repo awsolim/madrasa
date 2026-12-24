@@ -10,6 +10,8 @@ import { loadCachedSession } from "@/lib/client-cache";
 import { friendlyErrorMessage } from "@/lib/errors";
 import { formatShortDate } from "@/lib/programs/display";
 import { isCurrentEnrollmentStatus } from "@/lib/programs/enrollment-status";
+import { attendanceSessionsForDate, validAttendanceDate, type AttendanceSessionOption } from "@/lib/programs/attendance";
+import { TransitionLink } from "@/components/layout/transition-link";
 import {
   dayFromSessionDate,
   dayKey,
@@ -19,7 +21,6 @@ import {
   normalizeScheduleTime,
   parseProgramSchedule,
   scheduleDayOptions,
-  weekdayName,
 } from "@/lib/programs/schedule";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/lib/supabase/types";
@@ -57,6 +58,7 @@ type AttendanceSessionContext = {
   students: AttendanceStudentRow[];
   records: ProgramAttendanceRecord[];
   session: ProgramSession | null;
+  sessionOptions: AttendanceSessionOption[];
   sessionDate: string;
   day: string;
   start: string;
@@ -71,6 +73,7 @@ const emptyAttendanceSessionContext: AttendanceSessionContext = {
   students: [],
   records: [],
   session: null,
+  sessionOptions: [],
   sessionDate: "",
   day: "",
   start: "",
@@ -88,21 +91,18 @@ async function loadAttendanceSessionContext(slug: string, programId: string, sea
   }
 
   const sessionDate = searchParams.get("date") ?? dayKey(new Date());
-  const day = normalizeScheduleDay(searchParams.get("day") ?? dayFromSessionDate(sessionDate) ?? weekdayName(new Date())) ?? weekdayName(new Date());
-  const start = normalizeScheduleTime(searchParams.get("start") ?? "") || "";
-  const end = normalizeScheduleTime(searchParams.get("end") ?? "") || start;
-  if (!start) {
-    return { ...emptyAttendanceSessionContext, currentUserId: userId, sessionDate, day, start, end, error: "Session time is missing." };
-  }
+  if (!validAttendanceDate(sessionDate)) return { ...emptyAttendanceSessionContext, error: "Choose a valid attendance date." };
+  const day = dayFromSessionDate(sessionDate);
+  let start = normalizeScheduleTime(searchParams.get("start") ?? "") || "";
+  let end = normalizeScheduleTime(searchParams.get("end") ?? "") || start;
 
   const [
     { data: mosque, error: mosqueError },
     { data: canManage },
     { data: program, error: programError },
-    { data: enrollmentRows },
-    { data: trackRows },
-    { data: sessionRows },
-    { data: records },
+    { data: enrollmentRows, error: enrollmentsError },
+    { data: trackRows, error: tracksError },
+    { data: sessionRows, error: sessionsError },
   ] = await Promise.all([
     supabase.from("mosques").select("*").eq("slug", slug).maybeSingle(),
     supabase.rpc("can_manage_program", { check_program_id: programId, check_profile_id: userId }),
@@ -110,12 +110,6 @@ async function loadAttendanceSessionContext(slug: string, programId: string, sea
     supabase.from("enrollments").select("*").eq("program_id", programId).order("created_at", { ascending: true }),
     supabase.from("program_tracks").select("*").eq("program_id", programId).eq("is_active", true).order("sort_order", { ascending: true }),
     supabase.from("program_sessions").select("*").eq("program_id", programId),
-    supabase
-      .from("program_attendance_records")
-      .select("*")
-      .eq("program_id", programId)
-      .eq("session_date", sessionDate)
-      .eq("start_time", start),
   ]);
   if (mosqueError || !mosque) {
     return { ...emptyAttendanceSessionContext, currentUserId: userId, sessionDate, day, start, end, error: friendlyErrorMessage(mosqueError, "Masjid not found.") };
@@ -128,24 +122,27 @@ async function loadAttendanceSessionContext(slug: string, programId: string, sea
     return { ...emptyAttendanceSessionContext, mosque, currentUserId: userId, sessionDate, day, start, end, error: friendlyErrorMessage(programError, "Class not found.") };
   }
 
-  const normalizedEnd = end || start;
-  const matchingSessions = (sessionRows ?? []).filter((row) => {
-    const rowStart = normalizeScheduleTime(row.start_time) || row.start_time;
-    const rowEnd = normalizeScheduleTime(row.end_time ?? "") || rowStart;
-    const rowDay = normalizeScheduleDay(row.day_of_week ?? "") ?? "";
-    return rowStart === start && rowEnd === normalizedEnd && (row.session_date === sessionDate || rowDay === day);
-  });
+  if (enrollmentsError || tracksError || sessionsError) return { ...emptyAttendanceSessionContext, error: "Could not load the attendance roster. Please try again." };
+  const sessionOptions = attendanceSessionsForDate(sessionDate, sessionRows ?? [], [program.schedule, ...(trackRows ?? []).map(track => track.schedule)]);
+  const selected = start ? sessionOptions.find(option => option.start === start && option.end === end) : sessionOptions[0];
+  if (!selected) return { ...emptyAttendanceSessionContext, mosque, program, currentUserId: userId, sessionDate, day, sessionOptions, error: sessionOptions.length ? "Choose a scheduled session for this date." : "No session is scheduled for this date. Choose another date." };
+  start = selected.start;
+  end = selected.end;
+  const normalizedEnd = end;
+  const matchingSessions = (sessionRows ?? []).filter(row => selected.sessionIds.includes(row.id));
   const sessionRow = matchingSessions[0] ?? null;
   const sessionIds = matchingSessions.map((row) => row.id);
   const trackIds = (trackRows ?? []).map((track) => track.id);
-  const [{ data: trackSessionRows }, { data: enrollmentTrackRows }] = await Promise.all([
+  const [{ data: trackSessionRows, error: trackSessionsError }, { data: enrollmentTrackRows, error: enrollmentTracksError }, { data: records, error: recordsError }] = await Promise.all([
     trackIds.length
       ? supabase.from("program_track_sessions").select("*").in("program_track_id", trackIds)
-      : Promise.resolve({ data: [] as ProgramTrackSession[] }),
+      : Promise.resolve({ data: [] as ProgramTrackSession[], error: null }),
     (enrollmentRows ?? []).length
       ? supabase.from("enrollment_tracks").select("enrollment_id, program_track_id").in("enrollment_id", (enrollmentRows ?? []).map((row) => row.id))
-      : Promise.resolve({ data: [] as Array<{ enrollment_id: string; program_track_id: string }> }),
+      : Promise.resolve({ data: [] as Array<{ enrollment_id: string; program_track_id: string }>, error: null }),
+    supabase.from("program_attendance_records").select("*").eq("program_id", programId).eq("session_date", sessionDate).eq("start_time", start),
   ]);
+  if (trackSessionsError || enrollmentTracksError || recordsError) return { ...emptyAttendanceSessionContext, error: "Could not load saved attendance. Please try again." };
   const sessionTrackIds = new Set(
     (trackSessionRows ?? [])
       .filter((row) => sessionIds.includes(row.program_session_id))
@@ -207,6 +204,7 @@ async function loadAttendanceSessionContext(slug: string, programId: string, sea
     }),
     records: records ?? [],
     session: sessionRow,
+    sessionOptions,
     sessionDate,
     day,
     start,
@@ -261,7 +259,6 @@ export function ProgramAttendanceMarkData({ slug, programId, mode = "teacher" }:
     };
   }, [programId, readonlySearchParams, slug]);
 
-  const isTodaySession = context.sessionDate === dayKey(new Date());
   const savedStateByStudentId = useMemo(() => {
     const map = new Map<string, AttendanceMarkedState>();
     for (const record of context.records) {
@@ -335,7 +332,7 @@ export function ProgramAttendanceMarkData({ slug, programId, mode = "teacher" }:
   }
 
   async function saveAttendance() {
-    if (!context.program || !context.currentUserId) {
+    if (!context.program || !context.currentUserId || context.error || !context.start) {
       return;
     }
     const markedRows = context.students
@@ -380,16 +377,22 @@ export function ProgramAttendanceMarkData({ slug, programId, mode = "teacher" }:
     const upsertPromise = markedRows.length
       ? supabase.from("program_attendance_records").upsert(markedRows, { onConflict: "program_id,session_date,start_time,student_profile_id" })
       : Promise.resolve({ error: null });
-    const [{ error: deleteError }, { error: saveError }] = await Promise.all([deletePromise, upsertPromise]);
-    setSaving(false);
-    if (deleteError || saveError) {
-      setError(friendlyErrorMessage(deleteError ?? saveError, "Could not save attendance."));
-      return;
+    try {
+      const [{ error: deleteError }, { error: saveError }] = await Promise.all([deletePromise, upsertPromise]);
+      if (deleteError || saveError) {
+        setError(friendlyErrorMessage(deleteError ?? saveError, "Could not save attendance."));
+        return;
+      }
+      const next = await loadAttendanceSessionContext(slug, programId, new URLSearchParams(readonlySearchParams.toString()));
+      setContext(next);
+      setDraft(draftFromContext(next));
+      if (next.error) { setError(next.error); return; }
+      setToast({ tone: "success", message: "Attendance saved." });
+    } catch (error) {
+      setError(friendlyErrorMessage(error, "Could not save attendance. Please try again."));
+    } finally {
+      setSaving(false);
     }
-    const next = await loadAttendanceSessionContext(slug, programId, new URLSearchParams(readonlySearchParams.toString()));
-    setContext(next);
-    setDraft(draftFromContext(next));
-    setToast({ tone: "success", message: "Attendance saved." });
   }
 
   if (loading) {
@@ -410,9 +413,32 @@ export function ProgramAttendanceMarkData({ slug, programId, mode = "teacher" }:
       <div className="space-y-1">
         <h2 className="text-2xl font-semibold leading-7">{context.program.title}</h2>
         <p className="text-sm font-medium text-[#6B747B]">
-          {context.day}, {formatShortDate(`${context.sessionDate}T12:00:00`)} · {formatScheduleRange(context.start, context.end)}
+          {context.day}, {formatShortDate(`${context.sessionDate}T12:00:00`)}{context.start ? ` · ${formatScheduleRange(context.start, context.end)}` : ""}
         </p>
-        {!isTodaySession ? <p className="text-sm font-semibold text-[#C0392B]">Attendance can only be marked on the day of this session.</p> : null}
+        <div className="flex flex-wrap items-end gap-3 pt-2">
+          <label className="min-w-36 flex-1 text-xs font-medium text-[#52616A]">Date
+            <input type="date" aria-label="Attendance date" value={context.sessionDate} disabled={saving} onChange={event => {
+              if (!validAttendanceDate(event.target.value)) return;
+              if (JSON.stringify(draft) !== JSON.stringify(draftFromContext(context)) && !window.confirm("Leave without saving attendance?")) return;
+              const params = new URLSearchParams(readonlySearchParams.toString());
+              params.set("date", event.target.value); params.delete("day"); params.delete("start"); params.delete("end");
+              router.replace(`?${params.toString()}`, { scroll: false });
+            }} className="mt-1 block h-10 w-full rounded-md border border-[#BCCBC5] bg-white px-3 text-sm text-[#26323A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]" />
+          </label>
+          {context.sessionOptions.length > 1 || (context.sessionOptions.length > 0 && !context.start) ? <label className="min-w-36 flex-1 text-xs font-medium text-[#52616A]">Session
+            <select aria-label="Attendance session" value={context.start ? `${context.start}|${context.end}` : ""} disabled={saving} onChange={event => {
+              const option = context.sessionOptions.find(option => option.key === event.target.value);
+              if (!option) return;
+              if (JSON.stringify(draft) !== JSON.stringify(draftFromContext(context)) && !window.confirm("Leave without saving attendance?")) return;
+              const params = new URLSearchParams(readonlySearchParams.toString());
+              params.set("date", context.sessionDate); params.set("start", option.start); params.set("end", option.end); params.delete("day");
+              router.replace(`?${params.toString()}`, { scroll: false });
+            }} className="mt-1 block h-10 w-full rounded-md border border-[#BCCBC5] bg-white px-3 text-sm text-[#26323A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">
+              {!context.start ? <option value="">Choose session</option> : null}
+              {context.sessionOptions.map(option => <option key={option.key} value={option.key}>{formatScheduleRange(option.start, option.end)}</option>)}
+            </select>
+          </label> : null}
+        </div>
       </div>
 
       {error ? <div className="rounded-[18px] border border-[#F4C7C1] bg-[#FDEDEA] px-4 py-3 text-sm text-[#A4352A]">{error}</div> : null}
@@ -441,8 +467,8 @@ export function ProgramAttendanceMarkData({ slug, programId, mode = "teacher" }:
         <button
           type="button"
           onClick={() => void saveAttendance()}
-          disabled={saving || !isTodaySession}
-          className="min-h-12 w-full rounded-[16px] bg-[#17624F] px-4 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(23,98,79,0.22)] disabled:opacity-50"
+          disabled={saving || Boolean(context.error) || !context.start}
+          className="press-feedback min-h-12 w-full rounded-md bg-[#17624F] px-4 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F] disabled:opacity-50"
         >
           {saving ? "Saving..." : "Save"}
         </button>
@@ -565,7 +591,7 @@ type AttendanceHistoryTimeframe = {
   columns: AttendanceHistorySessionColumn[];
 };
 
-export function ProgramAttendanceHistoryData({ slug, programId }: { slug: string; programId: string; mode?: "teacher" | "admin" }) {
+export function ProgramAttendanceHistoryData({ slug, programId, mode = "teacher" }: { slug: string; programId: string; mode?: "teacher" | "admin" }) {
   const searchParams = useSearchParams();
   const selectedStudentId = searchParams.get("studentId");
   const requestedDay = normalizeScheduleDay(searchParams.get("day") ?? "");
@@ -811,6 +837,7 @@ export function ProgramAttendanceHistoryData({ slug, programId }: { slug: string
           {selectedStudentId && students[0]?.profile ? `Attendance history for ${students[0].profile.full_name ?? students[0].profile.email ?? "student"}` : selectedTimeframe ? `Attendance history for ${formatAttendanceTimeframeLabel(selectedTimeframe)}` : "Attendance history"}
         </p>
       </div>
+      {!selectedStudentId ? <TransitionLink href={`${mode === "admin" ? `/m/${slug}/admin/programs` : `/m/${slug}/teacher/classes`}/${programId}/attendance/mark`} label="Mark attendance" className="inline-flex min-h-10 items-center justify-center rounded-md border border-[#BCCBC5] px-4 text-sm font-semibold text-[#17624F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#17624F]">Mark attendance</TransitionLink> : null}
       {error ? <div className="rounded-[18px] border border-[#F4C7C1] bg-[#FDEDEA] px-4 py-3 text-sm text-[#A4352A]">{error}</div> : null}
       {!selectedStudentId && timeframes.length > 1 ? (
         <AttendanceHistoryTimeframeSelector timeframes={timeframes} selectedTimeframeKey={selectedTimeframe?.key ?? null} onChange={setSelectedTimeframeKey} />

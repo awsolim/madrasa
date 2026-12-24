@@ -10149,7 +10149,6 @@ function HomeUpcomingRows({
                       onCancel={() => openCancelModal(lesson)}
                       viewStudentsHref={canCancelSessions && slug ? homeLessonViewStudentsHref(slug, lesson, managementBasePath) : undefined}
                       markAttendanceHref={canCancelSessions && slug ? attendanceMarkHref(slug, lesson, managementBasePath) : undefined}
-                      markAttendanceDisabled={dayKey(lesson.date) !== dayKey(new Date())}
                     />
                   ))}
                 </div>
@@ -10176,7 +10175,6 @@ function HomeUpcomingRows({
                       onCancel={() => openCancelModal(lesson)}
                       viewStudentsHref={canCancelSessions && slug ? homeLessonViewStudentsHref(slug, lesson, managementBasePath) : undefined}
                       markAttendanceHref={canCancelSessions && slug ? attendanceMarkHref(slug, lesson, managementBasePath) : undefined}
-                      markAttendanceDisabled={dayKey(lesson.date) !== dayKey(new Date())}
                     />
                   ))}
                 </div>
@@ -10265,14 +10263,12 @@ function HomeUpcomingLesson({
   onCancel,
   viewStudentsHref,
   markAttendanceHref,
-  markAttendanceDisabled,
 }: {
   lesson: HomeLesson;
   canCancel?: boolean;
   onCancel?: () => void;
   viewStudentsHref?: string;
   markAttendanceHref?: string;
-  markAttendanceDisabled?: boolean;
 }) {
   const detailParts = [lesson.ownerLabel, lessonTimeRange(lesson)].filter(Boolean);
   const isToday = dayKey(lesson.date) === dayKey(new Date());
@@ -10284,7 +10280,7 @@ function HomeUpcomingLesson({
         <p className="mt-0.5 text-sm leading-5 text-[var(--text-muted)]">{detailParts.join(" • ")}</p>
       </div>
       {canCancel ? (
-        <UpcomingLessonActionMenu onCancel={onCancel} viewStudentsHref={viewStudentsHref} markAttendanceHref={markAttendanceHref} markAttendanceDisabled={markAttendanceDisabled} />
+        <UpcomingLessonActionMenu onCancel={onCancel} viewStudentsHref={viewStudentsHref} markAttendanceHref={markAttendanceHref} />
       ) : (
         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: lesson.color }} aria-hidden />
       )}
@@ -10296,12 +10292,10 @@ function UpcomingLessonActionMenu({
   onCancel,
   viewStudentsHref,
   markAttendanceHref,
-  markAttendanceDisabled,
 }: {
   onCancel?: () => void;
   viewStudentsHref?: string;
   markAttendanceHref?: string;
-  markAttendanceDisabled?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -10371,11 +10365,6 @@ function UpcomingLessonActionMenu({
             </Link>
           ) : null}
           {markAttendanceHref ? (
-            markAttendanceDisabled ? (
-              <span className="flex w-full cursor-not-allowed items-center gap-2 rounded-[12px] px-3 py-2.5 text-left font-semibold text-[#A7B0B6]">
-                Available on session day
-              </span>
-            ) : (
               <Link
                 href={markAttendanceHref}
                 onClick={() => setMenuOpen(false)}
@@ -10383,7 +10372,6 @@ function UpcomingLessonActionMenu({
               >
                 Mark Attendance
               </Link>
-            )
           ) : null}
           <button
             type="button"

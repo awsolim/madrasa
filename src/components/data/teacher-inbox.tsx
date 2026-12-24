@@ -2,6 +2,8 @@
 import { ScheduleChangeDialog, scheduleChangeStatusLabels } from "@/components/data/schedule-change";
 import { instructorDepartureLabel } from "@/lib/programs/instructor-history";
 import { currentBillingFailures, type BillingNotification } from "@/lib/notifications/billing";
+import type { AdminNotification } from "@/lib/notifications/admin";
+import { rememberNavigationOrigin } from "@/lib/navigation-origin";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -78,6 +80,7 @@ type AnnouncementWithContext = Database["public"]["Tables"]["program_announcemen
 type TeacherInboxTab = "requests" | "other";
 type TeacherInboxSortMode = "newest" | "unread";
 type TeacherInboxMessageItem =
+  | { id: string; key: string; kind: "schedule-response"; title: string; subtitle: string; meta: string; createdAt: string; unread: boolean; requiresAction: boolean; response: AdminNotification }
   | { id: string; key: string; kind: "payment"; title: string; subtitle: string; meta: string; createdAt: string; unread: boolean; requiresAction: false; notification: BillingNotification }
   | {
       id: string;
@@ -340,6 +343,7 @@ function TeacherInboxMessageDrawer({
 }
 
 type TeacherInboxSnapshot = {
+  scheduleResponseItems: AdminNotification[];
   billingNotifications: BillingNotification[];
   currentUserId: string | null;
   seenRequestIds: Set<string>;
@@ -358,6 +362,7 @@ type TeacherInboxSnapshot = {
 };
 
 const emptyTeacherInboxSnapshot: TeacherInboxSnapshot = {
+  scheduleResponseItems: [],
   billingNotifications: [],
   currentUserId: null,
   seenRequestIds: new Set(),
@@ -413,6 +418,7 @@ export async function fetchTeacherInboxSnapshot(slug: string, selectedProgramId 
     instructorRows: ProgramTeacher[];
     trackRows: ProgramTrack[];
     trackSwitchRows: ProgramTrackSwitchRequestRow[];
+    scheduleResponseItems?: AdminNotification[];
     students: StudentDisplay[];
     parents: ParentDisplay[];
     authors: Profile[];
@@ -524,7 +530,8 @@ export async function fetchTeacherInboxSnapshot(slug: string, selectedProgramId 
       program: teacherPrograms.find((program) => program.id === announcement.program_id) ?? null,
       author: authors.find((author) => author.id === announcement.author_profile_id) ?? null,
     })),
-    trackSwitchRequests: trackSwitchRows.map((request) => ({
+    scheduleResponseItems: snapshot.scheduleResponseItems ?? [],
+    trackSwitchRequests: trackSwitchRows.filter(request => !request.change_details).map((request) => ({
       ...request,
       program: teacherPrograms.find((program) => program.id === request.program_id) ?? null,
       student: students.find((student) => student.id === request.student_profile_id) ?? null,
@@ -564,6 +571,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
   const [trackSwitchRequests, setTrackSwitchRequests] = useState<ProgramTrackSwitchRequestWithContext[]>([]);
   const [switchRequestBusyId, setSwitchRequestBusyId] = useState<string | null>(null);
   const [scheduleReview, setScheduleReview] = useState<ProgramTrackSwitchRequestWithContext | null>(null);
+  const [scheduleResponseItems, setScheduleResponseItems] = useState<AdminNotification[]>([]);
   const initialTeacherInboxTab = searchParams.get("tab");
   const [tab, setTab] = useState<TeacherInboxTab>(initialTeacherInboxTab === "other" ? "other" : "requests");
   const [sortMode, setSortMode] = useState<TeacherInboxSortMode>("newest");
@@ -621,6 +629,7 @@ export function TeacherInboxData({ slug }: { slug: string }) {
     setSelectedAnnouncementTargetValue(inboxSnapshot.selectedAnnouncementTargetValue);
     setAnnouncements(inboxSnapshot.announcements);
     setTrackSwitchRequests(inboxSnapshot.trackSwitchRequests);
+    setScheduleResponseItems(inboxSnapshot.scheduleResponseItems ?? []);
     setRequests(inboxSnapshot.requests);
     setWithdrawals(inboxSnapshot.withdrawals);
     setInstructorNotifications(inboxSnapshot.instructorNotifications);
@@ -938,6 +947,11 @@ export function TeacherInboxData({ slug }: { slug: string }) {
           notification,
         };
       }),
+    ...scheduleResponseItems.filter(item => item.needsAction || !dismissedNotificationIds.has(item.key)).map(item => ({
+      id: item.requestId || item.key, key: item.key, kind: "schedule-response" as const,
+      title: item.title, subtitle: item.message, meta: `${item.classTitle} · ${timeAgo(item.createdAt)}`,
+      createdAt: item.createdAt, unread: !seenRequestIds.has(item.key), requiresAction: item.needsAction, response: item,
+    })),
     ...trackSwitchRequests
       .filter((request) => !dismissedNotificationIds.has(trackSwitchNotificationKey(request)))
       .map((request) => {
@@ -992,6 +1006,12 @@ export function TeacherInboxData({ slug }: { slug: string }) {
     // Read/unread is separate from "requires action": opening marks the item read, while the
     // pending underlying request keeps the row active and keeps the nav/home attention state.
     markSeenOptimistically([item.key]);
+    if (item.kind === "schedule-response") {
+      const href = `/m/${slug}${item.response.destination}`;
+      rememberNavigationOrigin(href, `${pathname}${window.location.search}`, currentUserId || "guest");
+      router.push(href);
+      return;
+    }
     if (item.kind === "payment") {
       const event = item.notification;
       router.push(`/m/${slug}/teacher/classes/${event.program_id}/finances?studentId=${encodeURIComponent(event.student_profile_id!)}&financeEventId=${encodeURIComponent(event.id)}`);

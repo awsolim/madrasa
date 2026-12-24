@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import ts from "typescript";
-import { teacherSnapshot } from "../src/lib/support-view/teacher-client.ts";
+import * as responsePolicy from "../src/lib/programs/schedule-response.ts";
 import { isCurrentEnrollmentStatus } from "../src/lib/programs/enrollment-status.ts";
 const compile = async (path) =>
   ts.transpileModule(await readFile(new URL(path, import.meta.url), "utf8"), {
@@ -13,6 +13,12 @@ const compile = async (path) =>
     },
   }).outputText;
 const clientExports = {};
+const teacherExports = {};
+vm.runInNewContext(await compile("../src/lib/support-view/teacher-client.ts"), {
+  exports: teacherExports, Date, Intl,
+  require: name => { if (name.endsWith("schedule-response")) return responsePolicy; throw Error(name); },
+});
+const { teacherSnapshot } = teacherExports;
 vm.runInNewContext(await compile("../src/lib/support-view/portal-client.ts"), {
   exports: clientExports,
   structuredClone,
@@ -269,4 +275,18 @@ test("server teacher bundle scopes classes, contacts and finance to the selected
     /PRIVATECODE|private@example|foreign-child/,
   );
   assert.equal(result.profile.id, "teacher");
+});
+
+test('teacher account view matches response follow-up and clears it after departure',()=>{
+  const b=bundle();b.tables.programs[0].director_profile_id='teacher';
+  b.tables.program_track_switch_requests=[{id:'switch',enrollment_id:'e',program_id:'class',student_profile_id:'child',status:'declined',requested_at:new Date().toISOString(),decided_at:new Date().toISOString(),change_details:{studentName:'Child',attendanceOnAcceptance:true}}];
+  let snapshot=teacherSnapshot(b,'get_teacher_inbox_snapshot',{});
+  assert.equal(snapshot.scheduleResponseItems.length,1);assert.equal(snapshot.scheduleResponseItems[0].needsAction,true);
+  assert.match(snapshot.scheduleResponseItems[0].title,/won’t continue on both days/);
+  assert.equal(teacherSnapshot(b,'get_notification_counts',{}).actionRequired,true);
+  b.tables.enrollments[0].status='withdrawn';
+  snapshot=teacherSnapshot(b,'get_teacher_inbox_snapshot',{});
+  assert.equal(snapshot.scheduleResponseItems[0].needsAction,false);assert.match(snapshot.scheduleResponseItems[0].message,/resolved/);
+  b.tables.programs[0].director_profile_id='someone-else';
+  assert.equal(teacherSnapshot(b,'get_teacher_inbox_snapshot',{}).scheduleResponseItems.length,0);
 });
