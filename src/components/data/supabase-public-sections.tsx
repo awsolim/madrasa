@@ -5433,11 +5433,11 @@ function AdminMemberRow({
   onAssignClass: () => void;
   overlayOpen?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [fileOpen, setFileOpen] = useState(false);
   const [fileTab, setFileTab] = useState<"info" | "actions">("info");
   const fileRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(fileRef, expanded && !overlayOpen, () => setExpanded(false));
-  useHideMobileChromeWhileMounted(expanded);
+  useModalFocusTrap(fileRef, fileOpen && !overlayOpen, () => setFileOpen(false));
+  useHideMobileChromeWhileMounted(fileOpen);
   const name = member.profile?.full_name || member.profile?.email || (member.role === "teacher" ? "Assigned teacher" : "Unnamed member");
   const isStudentView = viewType === "student";
   const isChildStudent = isStudentView && (member.profile?.account_type === "child" || Boolean(member.parentProfile));
@@ -5455,14 +5455,13 @@ function AdminMemberRow({
         : "No activity recorded";
 
   return <>
-    <button type="button" onClick={() => { setFileTab("info"); setExpanded(true); }} className="press-feedback flex min-h-20 w-full items-center gap-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-[#17624F]" aria-label={`Open ${name}'s file`}>
+    <button type="button" onClick={() => { setFileTab("info"); setFileOpen(true); }} className="press-feedback flex min-h-20 w-full items-center gap-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-[#17624F]" aria-label={`Open ${name}'s file`}>
       <Avatar src={member.profile?.avatar_url ?? null} name={name} allowPhoto={canHaveProfilePhoto(member.profile?.account_type)} />
       <span className="min-w-0 flex-1"><span className="block break-words text-[15px] font-semibold text-[#26323A]">{name}</span><span className="mt-1 block text-xs text-[#657178]">{roleLabel} · {activityLabel}</span>{isChildStudent && member.parentProfile ? <span className="mt-1 block text-xs text-[#657178]">Parent: {member.parentProfile.full_name || member.parentProfile.email}</span> : null}</span>
-      <span aria-hidden="true" className="text-xl text-[#7B858C]">›</span>
     </button>
-    {expanded && typeof document !== "undefined" ? createPortal(<div className="fixed inset-0 z-[2147483646] flex justify-center bg-[#26323A]/35">
+    {fileOpen && typeof document !== "undefined" ? createPortal(<div className="fixed inset-0 z-[2147483646] flex justify-center bg-[#26323A]/35">
       <div ref={fileRef} role="dialog" aria-modal="true" aria-labelledby={`member-file-${member.id}`} tabIndex={-1} className="flex h-full w-full max-w-lg flex-col bg-white text-[#26323A] outline-none">
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E1E8EC] px-5 pb-3 pt-[max(12px,env(safe-area-inset-top))]"><h2 id={`member-file-${member.id}`} className="min-w-0 break-words text-lg font-semibold">{name}</h2><button type="button" onClick={() => setExpanded(false)} aria-label="Close member file" className="press-feedback min-h-11 min-w-11 rounded-md text-xl focus-visible:outline-2">×</button></header>
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E1E8EC] px-5 pb-3 pt-[max(12px,env(safe-area-inset-top))]"><h2 id={`member-file-${member.id}`} className="min-w-0 break-words text-lg font-semibold">{name}</h2><button type="button" onClick={() => setFileOpen(false)} aria-label="Close member file" className="press-feedback min-h-11 min-w-11 rounded-md text-xl focus-visible:outline-2">×</button></header>
         <div role="tablist" aria-label="Member file sections" className="grid shrink-0 grid-cols-2 border-b border-[#D6DCE0] px-4">{([['info','Information'],['actions','Actions']] as const).map(([id,label]) => <button key={id} type="button" role="tab" aria-selected={fileTab === id} onClick={() => setFileTab(id)} className={cn("press-feedback min-h-11 border-b-2 text-sm font-semibold focus-visible:outline-2",fileTab === id ? "border-[#17624F] text-[#17624F]" : "border-transparent text-[#657178]")}>{label}</button>)}</div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5 pb-[max(20px,env(safe-area-inset-bottom))]">
           {fileTab === "info" ? <section className="space-y-4">

@@ -9,6 +9,7 @@ import { getTenantAppUrl } from "@/lib/email/resend";
 import { sendPushNotification } from "@/lib/push/send-push";
 import { madrasaSupport } from "@/lib/help/contact";
 import { immediateTransitionQuote } from "./section-transition";
+import { transitionEmailNotice } from "./transition-message";
 
 type DB = SupabaseClient<Database>;
 type RequestRow =
@@ -373,25 +374,30 @@ export async function notifyScheduleChange(db: DB, c: ScheduleChange) {
       timing =
         "Your confirmation is being completed. The class team will review any outstanding setup issue.";
   }
-  await sendProfileNotificationEmails(db, [c.recipient_profile_id], {
+  const notice = pending && d.transitionMonth ? transitionEmailNotice({ studentName: d.studentName, programTitle: d.programTitle, toNames: d.toNames, amountCents: d.amountCents, paymentType: d.paymentType, acceptBefore: d.acceptBefore || c.effective_at, timeZone: d.timeZone, contact: madrasaSupport }) : null;
+  const delivery = await sendProfileNotificationEmails(db, [c.recipient_profile_id], {
     eventKey: `schedule-change:${c.id}:${c.status}`,
     category: "applications",
-    subject: `${title} · ${d.studentName} · ${d.programTitle}`,
-    title,
-    message: `${d.studentName} · ${d.programTitle}\n${d.fromNames.join(", ")} → ${d.toNames.join(", ")}\n${tuition}${d.paymentType === "monthly" ? "/month" : d.paymentType === "annual" ? "/year" : ""}. ${timing}${d.transitionMonth && pending ? "\nThe teaching team requires the full weekly schedule to support steady progress and a consistent learning pace for the whole class." : ""}${pending ? `\nConfirm or decline before ${new Date(d.acceptBefore || c.effective_at).toLocaleString("en-CA", { timeZone: d.timeZone })}.` : ""}${d.transitionMonth ? `\nQuestions: ${madrasaSupport.email} · ${madrasaSupport.phoneLabel}.` : ""}`,
+    subject: notice?.subject ?? `${title} · ${d.studentName} · ${d.programTitle}`,
+    title: notice?.title ?? title,
+    preview: notice?.preview,
+    content: notice?.content,
+    replyTo: notice ? madrasaSupport.email : undefined,
+    message: notice?.message ?? `${d.studentName} · ${d.programTitle}\n${d.fromNames.join(", ")} → ${d.toNames.join(", ")}\n${tuition}${d.paymentType === "monthly" ? "/month" : d.paymentType === "annual" ? "/year" : ""}. ${timing}${d.transitionMonth && pending ? "\nThe teaching team requires the full weekly schedule to support steady progress and a consistent learning pace for the whole class." : ""}${pending ? `\nConfirm or decline before ${new Date(d.acceptBefore || c.effective_at).toLocaleString("en-CA", { timeZone: d.timeZone })}.` : ""}${d.transitionMonth ? `\nQuestions: ${madrasaSupport.email} · ${madrasaSupport.phoneLabel}.` : ""}`,
     action: {
       label: pending
         ? d.transitionMonth
-          ? "Review and confirm"
+          ? "Review your options"
           : "Review change"
         : "View change",
       href: getTenantAppUrl(mosque.data.slug, path),
     },
   });
+  if (delivery?.failed) throw Error("The schedule email could not be sent. Its notification remains queued for retry.");
   await sendPushNotification(db, {
     recipientProfileIds: [c.recipient_profile_id],
-    title,
-    body: `${d.studentName} · ${d.programTitle}`,
+    title: notice?.pushTitle ?? title,
+    body: notice?.pushBody ?? `${d.studentName} · ${d.programTitle}`,
     url: `/m/${mosque.data.slug}${path}`,
     category: "applications",
     tag: `schedule-change:${c.id}`,
@@ -399,6 +405,48 @@ export async function notifyScheduleChange(db: DB, c: ScheduleChange) {
   await patchChange(db, c.id, {
     notifications_sent_at: new Date().toISOString(),
   });
+}
+
+/** One clarification per existing transition proposal; no new offer or push. */
+export async function sendTransitionClarification(db: DB, programId: string, changeId: string, actorId: string | null = null) {
+  const r = await db.from("program_track_switch_requests").select("*").eq("id", changeId).eq("program_id", programId).single();
+  if (r.error) throw Error("The schedule proposal could not be checked.");
+  const c = r.data as unknown as ScheduleChange;
+  const deadline = Date.parse(c.change_details?.acceptBefore || "");
+  if (c.status !== "awaiting_acceptance" || !c.change_details?.attendanceOnAcceptance || !c.change_details.transitionDeadlineMonth || !Number.isFinite(deadline) || deadline <= Date.now()) return { state: "skipped", reason: "Already answered or no longer available." };
+  const previous = await db.from("program_finance_audit_events").select("id").eq("program_id", programId).eq("student_profile_id", c.student_profile_id).eq("event_type", "schedule_transition_clarification_sent").contains("metadata", { changeId }).limit(1);
+  if (previous.error) throw Error("Previous clarification delivery could not be checked.");
+  if (previous.data.length) return { state: "skipped", reason: "Clarification already sent." };
+  const p = await db.from("programs").select("mosque_id").eq("id", programId).single();
+  if (p.error) throw Error("Class details could not be checked.");
+  const mosque = await db.from("mosques").select("slug").eq("id", p.data.mosque_id).single();
+  if (mosque.error) throw Error("Masjid details could not be checked.");
+  if (c.recipient_profile_id !== c.student_profile_id) {
+    const link = await db.from("parent_child_links").select("id").eq("mosque_id", p.data.mosque_id).eq("parent_profile_id", c.recipient_profile_id).eq("child_profile_id", c.student_profile_id).limit(1);
+    if (link.error || !link.data?.length) return { state: "skipped", reason: "Parent link needs review." };
+  }
+  const d = c.change_details;
+  const notice = transitionEmailNotice({ studentName: d.studentName, programTitle: d.programTitle, toNames: d.toNames, amountCents: d.amountCents, paymentType: d.paymentType, acceptBefore: d.acceptBefore!, timeZone: d.timeZone, contact: madrasaSupport });
+  const introduction = "We’re following up to explain the attendance change more clearly. This is the same request sent earlier; your reply will be recorded through the same link. If you’ve already responded, no further action is needed.";
+  const latest = await db.from("program_track_switch_requests").select("status").eq("id", changeId).eq("program_id", programId).single();
+  if (latest.error) throw Error("The current response could not be checked.");
+  if (latest.data.status !== "awaiting_acceptance") return { state: "skipped", reason: "Family has now responded." };
+  const delivery = await sendProfileNotificationEmails(db, [c.recipient_profile_id], {
+    eventKey: `schedule-change:${changeId}:clarification-v1`,
+    category: "applications",
+    subject: `${d.programTitle} attendance change — clarification · ${d.studentName}`,
+    title: notice.title,
+    message: notice.message.replace("Assalamu alaikum,\n\n", `Assalamu alaikum,\n\n${introduction}\n\n`),
+    content: [notice.content[0], { type: "paragraph", text: introduction }, ...notice.content.slice(1)],
+    preview: `A clearer explanation of the attendance change for ${d.studentName}. Please review your options.`,
+    replyTo: madrasaSupport.email,
+    action: { label: "Review your options", href: getTenantAppUrl(mosque.data.slug, `/portal/schedule-changes/${changeId}`) },
+  });
+  if (delivery.failed) throw Error("Clarification email was not confirmed sent; retry with the same proposal.");
+  if (!delivery.sent) return { state: "skipped", reason: delivery.reasons.join("; ") || "No eligible email recipient." };
+  const audit = await db.from("program_finance_audit_events").insert({ program_id: programId, student_profile_id: c.student_profile_id, actor_profile_id: actorId, event_type: "schedule_transition_clarification_sent", summary: "Attendance policy clarification emailed. Existing proposal unchanged.", metadata: { changeId, recipientProfileId: c.recipient_profile_id } });
+  if (audit.error) throw Error("Email sent; delivery audit could not be saved. Retry safely with the same proposal.");
+  return { state: "sent", sent: delivery.sent };
 }
 
 /** Only reconstruct the simple, flat-price schedules this app owns. Never

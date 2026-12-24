@@ -324,6 +324,8 @@ export type Database = {
       };
       program_payment_terms: {
         Row: {
+          returning_enrollment_id?: string | null;
+          return_context?: Json | null;
           section_reserved_until?: string | null;
           opening_tuition: Json | null;
           opening_checkout_quote: Json | null;

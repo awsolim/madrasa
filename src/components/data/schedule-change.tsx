@@ -19,6 +19,7 @@ import {
 } from "@/components/layout/workspace-navigation";
 import { previousNavigationOrigin } from "@/lib/navigation-origin";
 import { HelpContactDialog } from "@/components/help/help-contact-dialog";
+import { transitionContinueExplanation, transitionDeclineExplanation, transitionPolicyIntroduction, transitionReplyBy } from "@/lib/programs/transition-message";
 
 type Change = {
   attendanceOnAcceptance?: boolean;
@@ -205,12 +206,12 @@ function Comparison({ change: c }: { change: Change }) {
         <div>
           <dt className="text-[#657178]">New monthly price starts</dt>
           <dd className="mt-1 font-semibold">
-            {date(c.billingStartsAt || c.effectiveAt, c.timeZone)}
+            {new Intl.DateTimeFormat("en-CA", { dateStyle: "long", timeZone: c.timeZone }).format(new Date(c.billingStartsAt || c.effectiveAt))}
           </dd>
         </div>
       ) : null}
       <div>
-        <dt className="text-[#657178]">Due now</dt>
+        <dt className="text-[#657178]">Charge for this change</dt>
         <dd className="mt-1 font-semibold">$0.00</dd>
       </div>
     </dl>
@@ -655,7 +656,7 @@ export function FamilyScheduleChange({
       </button>
       <h1 className="text-2xl font-semibold">
         {change?.transitionMonth
-          ? "Confirm your new schedule"
+          ? "One-day attendance is ending"
           : "Schedule change"}
       </h1>
       {change ? (
@@ -666,18 +667,7 @@ export function FamilyScheduleChange({
           </div>
           {change.transitionMonth ? (
             <p className="text-sm leading-6 text-[#52616A]">
-              Attending the full weekly schedule supports steady progress and
-              helps the teaching team keep the whole class moving together. All
-              continuing students must follow this schedule from{" "}
-              {new Date(
-                `${change.transitionDeadlineMonth || change.transitionMonth}-01T12:00:00Z`,
-              ).toLocaleDateString("en-CA", {
-                timeZone: "UTC",
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              })}
-              .
+              {transitionPolicyIntroduction(change.programTitle, change.acceptBefore || undefined, change.timeZone)}
             </p>
           ) : null}
           <Comparison change={change} />
@@ -685,28 +675,30 @@ export function FamilyScheduleChange({
           change.transitionMonth &&
           change.acceptBefore ? (
             <p className="text-sm font-medium">
-              Please respond before{" "}
-              {new Date(change.acceptBefore).toLocaleDateString("en-CA", {
-                timeZone: change.timeZone,
-                month: "long",
-                day: "numeric",
-              })}
+              Please respond by{" "}
+              {transitionReplyBy(change.acceptBefore, change.timeZone)}
               .
             </p>
           ) : null}
           <p role="status" className="font-semibold text-[#17624F]">
             {change.status === "awaiting_acceptance" &&
             Date.parse(change.acceptBefore || change.effectiveAt) <= openedAt
-              ? "Start date passed — contact the teacher"
+              ? "Response deadline passed — contact the class team"
               : change.attendanceAppliedAt && change.status === "scheduled"
                 ? "Both-day attendance active · new price scheduled"
-                : statusLabel[change.status] || change.status}
+                : change.transitionMonth && change.status === "awaiting_acceptance"
+                  ? "Your response is needed"
+                  : statusLabel[change.status] || change.status}
           </p>
           {change.status === "awaiting_acceptance" ? (
             <>
+              {change.transitionMonth ? <div className="space-y-4 border-t border-[#DDE5E0] pt-4 text-sm leading-6">
+                <div><h2 className="font-semibold">Continue on both days</h2><p className="mt-1 text-[#52616A]">{transitionContinueExplanation}</p></div>
+                <div><h2 className="font-semibold">Do not continue</h2><p className="mt-1 text-[#52616A]">{transitionDeclineExplanation}</p></div>
+              </div> : null}
               <p className="text-sm text-[#657178]">
                 {change.attendanceOnAcceptance
-                  ? "Confirming commits you to both days immediately. Your current-month payment stays unchanged; the new price starts on the date shown above."
+                  ? "Your current-month tuition stays unchanged. The new tuition starts on the date shown above."
                   : "Your current schedule and price stay unchanged until the displayed start date."}{" "}
                 Confirming does not charge you now. Existing unpaid bills remain
                 due.
@@ -874,7 +866,7 @@ export function ScheduleChangeInbox({ slug }: { slug: string }) {
             <span
               className={`text-sm ${c.status === "awaiting_acceptance" ? "font-semibold text-[#9A4F25]" : "text-[#657178]"}`}
             >
-              {statusLabel[c.status] || c.status}
+              {c.transitionMonth && c.status === "awaiting_acceptance" ? `One-day attendance is ending · Reply by ${transitionReplyBy(c.acceptBefore || c.effectiveAt, c.timeZone)}` : statusLabel[c.status] || c.status}
             </span>
           </span>
           <span aria-hidden>›</span>

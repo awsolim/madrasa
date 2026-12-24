@@ -32,7 +32,7 @@ export async function loadProgramEditor(slug: string, programId: string) {
         *, mosque:mosques!inner(slug), details:program_details(*),
         outcomes:program_outcomes(*), contentSections:program_content_sections(*),
         faqs:program_faqs(*), media:program_media(*),
-        tracks:program_tracks(*, links:program_track_sessions(*)),
+        tracks:program_tracks!program_tracks_program_id_fkey(*, links:program_track_sessions(*)),
         sessions:program_sessions(*), transferRules:program_track_transfer_rules(*)
       `).eq("id", programId).eq("mosque.slug", slug).maybeSingle(),
       supabase.rpc("can_edit_program_details", { check_program_id: programId }),

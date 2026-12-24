@@ -1,3 +1,4 @@
+import * as transitionMessage from '../src/lib/programs/transition-message.ts';
 import test from "node:test";
 import { helpContact } from "./helpers/help-contact.mjs";
 import { sectionPolicy } from "./helpers/section-transition.mjs";
@@ -241,6 +242,7 @@ function harness({
     require: (n) => {
       if(n.endsWith('/help/contact'))return helpContact;
       if(n.endsWith('/section-transition'))return sectionPolicy;
+ if(n.endsWith('/transition-message'))return transitionMessage;
       if (n === "server-only") return {};
       if (n.endsWith("/stripe/server"))
         return { getStripe: () => stripe, shouldUseStripeConnect: () => false };

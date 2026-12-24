@@ -59,3 +59,27 @@ test("application viewers receive application notes but no finance-only activity
   assert.ok(!events.some((event) => event.id === "finance-note"));
   assert.ok(!events.some((event) => event.id === "refund"));
 });
+
+test("return invitations show their exact selected schedule and tuition without borrowing a later application's schedule", () => {
+  const invitation = { id: "return", program_id: programId, student_profile_id: studentId, actor_profile_id: "director", event_type: "return_invited", summary: "Return invitation sent.", metadata: { enrollmentRequestId: "request-2", invitationTermsId: "terms-old", returnContext: { schedule: { trackNames: ["Saturday & Sunday"] }, balanceCents: 10000 } }, created_at: "2026-08-22T10:00:00Z" };
+  const result = buildStudentTimeline({ scope: "application", applications: applications.map(a => ({ ...a, payment_terms_id: "new-terms", track_names: ["Wrong later schedule"] })), people, events: [invitation], returnTerms: [{ id: "terms-old", amount_cents: 10000, payment_type: "monthly", opening_tuition: { month: "2026-08", amountCents: 0 } }] });
+  const event = result.find(e => e.id === "return");
+  assert.deepEqual(event.details, [{ label: "Schedule", value: "Saturday & Sunday" }, { label: "Monthly tuition", value: "$100.00" }, { label: "Return month", value: "2026-08" }, { label: "Return-month tuition", value: "$0.00" }]);
+  assert.doesNotMatch(JSON.stringify(event), /Wrong later schedule|balanceCents/);
+});
+
+test("legacy invitations use the selected schedule only while the application still points to that exact invitation", () => {
+  const event = { id: "legacy", program_id: programId, student_profile_id: studentId, actor_profile_id: "director", event_type: "return_invited", summary: "Sent", metadata: { enrollmentRequestId: "request-2", invitationTermsId: "terms" }, created_at: "2026-08-22T10:00:00Z" };
+  for (const same of [true, false]) {
+    const result = buildStudentTimeline({ scope: "finance", people, events: [event], applications: applications.map(a => ({ ...a, payment_terms_id: same ? "terms" : "replacement", track_names: ["Both days"] })) });
+    assert.equal(result.find(e => e.id === "legacy").details.some(d => d.value === "Both days"), same);
+  }
+});
+
+test("schedule events describe the previous and new sections, price and billing date", () => {
+  const result = buildStudentTimeline({ scope: "finance", applications: [], people, events: [{ id: "schedule", program_id: programId, student_profile_id: studentId, actor_profile_id: "director", event_type: "schedule_change_proposed", summary: "Schedule change reviewed.", created_at: "2026-12-20T10:00:00Z", metadata: { changeId: "change", effectiveAt: "2027-01-01T15:00:00Z", details: { fromNames: ["Sunday"], toNames: ["Saturday & Sunday"], amountCents: 10000, paymentType: "monthly", timeZone: "UTC", attendanceOnAcceptance: true } } }] });
+  assert.equal(result[0].details.find(d => d.label === "From").value, "Sunday");
+  assert.equal(result[0].details.find(d => d.label === "To").value, "Saturday & Sunday");
+  assert.equal(result[0].details.find(d => d.label === "Monthly tuition").value, "$100.00");
+  assert.match(result[0].details.find(d => d.label === "Billing starts").value, /2027/);
+});

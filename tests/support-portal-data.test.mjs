@@ -65,3 +65,15 @@ test('schedule proposals in support view expose family-facing terms without prov
  const h=harness(tables=>{const program=tables.programs[0].id;const details={programTitle:'Class',studentName:'Child',fromNames:['Both'],toNames:['Saturday'],oldAmountCents:10000,amountCents:6000,timeZone:'UTC',stripeAccountId:'must-not-expose',scheduleId:'must-not-expose',snapshot:{private:'must-not-expose'}};tables.program_track_switch_requests=[{id:'own-change',program_id:program,student_profile_id:'child',recipient_profile_id:'parent',status:'scheduled',effective_at:'2027-01-01',change_details:details},{id:'foreign-change',program_id:program,student_profile_id:'foreign-child',recipient_profile_id:'parent',change_details:details}];});
  const b=await h.run();assert.equal(b.tables.reviewed_schedule_changes.length,1);assert.equal(b.tables.reviewed_schedule_changes[0].id,'own-change');assert.doesNotMatch(JSON.stringify(b.tables.reviewed_schedule_changes),/must-not-expose|foreign-change/);
 });
+
+test('a child schedule proposal is visible in the addressed parents support Inbox even when the child profile is typed student',async()=>{
+ const h=harness(tables=>{
+  const program=tables.programs[0].id;
+  tables.profiles.find(p=>p.id==='child').account_type='student';
+  tables.program_track_switch_requests=[{id:'awaiting-family',program_id:program,student_profile_id:'child',recipient_profile_id:'parent',status:'awaiting_acceptance',effective_at:'2099-01-01',change_details:{studentName:'Adam',programTitle:'Weekend School',fromNames:['Sunday'],toNames:['Both days'],oldAmountCents:5000,amountCents:10000,timeZone:'UTC'}}];
+ });
+ const bundle=await h.run();
+ assert.equal(bundle.profile.id,'parent');
+ assert.equal(bundle.tables.reviewed_schedule_changes[0].status,'awaiting_acceptance');
+ assert.equal(bundle.tables.reviewed_schedule_changes[0].studentName,'Adam');
+});

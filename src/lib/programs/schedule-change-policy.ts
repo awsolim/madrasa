@@ -73,7 +73,7 @@ export function validateScheduleSelection(
       (max != null && (age == null || age > max))
     )
       throw Error(
-        `The student does not meet the age requirement for ${t.name}.`,
+        `${student.full_name?.trim() || "The student"} ${age == null ? "has no recorded age" : `is recorded as age ${age}`}; ${t.name} requires ${min != null && max != null ? `ages ${min}–${max}` : min != null ? `age ${min}+` : `age ${max} or younger`}. Review the student profile before changing the schedule.`,
       );
     const audience = (
       t.gender_override && t.gender_override !== "all"

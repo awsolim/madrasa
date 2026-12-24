@@ -1,3 +1,4 @@
+import * as transitionMessage from '../src/lib/programs/transition-message.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -15,14 +16,15 @@ test('a schedule confirmation email identifies child, class, price, dates, ratio
   if(n.endsWith('/schedule-change-policy'))return{};
   if(n.endsWith('/help/contact'))return helpContact;
   if(n.endsWith('/section-transition'))return sectionPolicy;
+ if(n.endsWith('/transition-message'))return transitionMessage;
   if(n.endsWith('/email/notifications'))return{sendProfileNotificationEmails:async(_db,ids,email)=>emails.push({ids,email})};
   if(n.endsWith('/email/resend'))return{getTenantAppUrl:(slug,path)=>`https://${slug}.madrasa.ca${path}`};
   if(n.endsWith('/push/send-push'))return{sendPushNotification:async(_db,push)=>pushes.push(push)};
   throw Error(n);
  }});
- await exports.notifyScheduleChange(db,{id:'change',program_id:'class',recipient_profile_id:'parent',status:'awaiting_acceptance',effective_at:'2027-01-01T15:00:00Z',change_details:{studentName:'Child',programTitle:'Weekend School',fromNames:['Saturday'],toNames:['Saturday and Sunday'],amountCents:10000,paymentType:'monthly',timeZone:'UTC',transitionMonth:'2027-01',transitionDeadlineMonth:'2027-02',acceptBefore:'2027-01-01T00:00:00Z'}});
+ await exports.notifyScheduleChange(db,{id:'change',program_id:'class',recipient_profile_id:'parent',status:'awaiting_acceptance',effective_at:'2027-01-01T15:00:00Z',change_details:{studentName:'Child',programTitle:'Weekend School',fromNames:['Saturday'],toNames:['Saturday and Sunday'],amountCents:10000,paymentType:'monthly',timeZone:'UTC',transitionMonth:'2027-01',transitionDeadlineMonth:'2027-02',acceptBefore:'2027-02-01T00:00:00Z'}});
  assert.equal(emails.length,1);assert.deepEqual(Array.from(emails[0].ids),['parent']);
- const email=emails[0].email;assert.match(email.subject,/Confirm your new schedule.*Child.*Weekend School/);
+ const email=emails[0].email;assert.match(email.subject,/Attendance update.*Child.*Weekend School/);
  assert.match(email.message,/\$100.00\/month/);assert.match(email.message,/teaching team/);assert.match(email.message,/awsolim@gmail.com/);assert.match(email.message,/780-655-9057/);
- assert.equal(email.action.label,'Review and confirm');assert.equal(email.action.href,'https://assiddiq.madrasa.ca/portal/schedule-changes/change');assert.equal(pushes[0].url,'/m/assiddiq/portal/schedule-changes/change');
+ assert.match(email.message,/one-day-a-week attendance/i);assert.match(email.message,/Do not continue/);assert.match(email.message,/cancellation of future billing/);assert.match(email.message,/January 31, 2027/);assert.doesNotMatch(email.message,/12:00|00:00/);assert.ok(email.content.some(block=>block.type==='choices'));assert.ok(email.content.some(block=>block.type==='facts'));assert.ok(pushes[0].body.length<200);assert.equal(email.action.label,'Review your options');assert.equal(email.action.href,'https://assiddiq.madrasa.ca/portal/schedule-changes/change');assert.equal(pushes[0].url,'/m/assiddiq/portal/schedule-changes/change');
 });

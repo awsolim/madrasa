@@ -55,6 +55,16 @@ test('emails with no action do not render an empty button or undefined URL',asyn
   assert.match(h.sent[0].html,/Open the app to view or respond/);
   assert.doesNotMatch(h.sent[0].html,/If the button does not work|href="undefined"|Complete Registration/);
 });
+
+test('structured emails separate policy, facts and choices while escaping names and preserving the direct action',async()=>{
+ const h=fixture();
+ await h.notifications.sendProfileNotificationEmails(h.db,['parent'],{...email,content:[{type:'paragraph',text:'One-day attendance is ending.'},{type:'facts',items:[{label:'Student',value:'<Adam & family>'},{label:'Tuition',value:'$100/month'}]},{type:'choices',items:[{title:'Continue on both days',text:'Confirm Saturday and Sunday attendance.'},{title:'Do not continue',text:'Contact the class team to arrange withdrawal.'}]}]});
+ const html=h.sent[0].html;
+ assert.match(html,/<table role="presentation"/);assert.match(html,/1\. Continue on both days/);assert.match(html,/2\. Do not continue/);
+ assert.match(html,/&lt;Adam &amp; family&gt;/);assert.doesNotMatch(html,/<Adam/);
+ assert.ok(html.indexOf('One-day attendance is ending.')<html.indexOf('Tuition'));
+ assert.match(html,/>Complete Registration<\/a>/);
+});
 for(const openingTuition of [null,{month:'2026-12',amountCents:10000,settlement:'due'}])test(`the paid approval route atomically saves ${openingTuition?'opening tuition':'normal tuition'} and sends its registration button`,async()=>{
   const h=fixture(),route={};
   vm.runInNewContext(approvalCode,{exports:route,Response,Date,require:name=>{

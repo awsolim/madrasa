@@ -65,7 +65,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
       terms = await createApprovedPaymentTerms(db, { enrollmentRequest: requestRow, program: program.data, actorProfileId: user.id,
         paymentType: "monthly", priceMonthlyCents: waived ? 0 : body.monthlyCents, paymentBypassed: waived, openingTuition: opening,
         note: "Return invitation. Earlier balances remain separate; enrollment awaits family confirmation.",
-        returnInvitation: { enrollmentId: preview.enrollmentId, operationId: body.operationId, trackIds: trackIds as string[], context: { ...preview.context, month: preview.month, timeZone: preview.timeZone, coverage: preview.coverage, balanceCents: preview.balanceCents } },
+        returnInvitation: { enrollmentId: preview.enrollmentId, operationId: body.operationId, trackIds: trackIds as string[], context: { ...preview.context, month: preview.month, timeZone: preview.timeZone, coverage: preview.coverage, balanceCents: preview.balanceCents, schedule: { trackIds, trackNames: preview.tracks.filter(track => trackIds.includes(track.id)).map(track => track.name) } } },
       });
     }
     const mosque = await db.from("mosques").select("slug").eq("id", program.data.mosque_id).single();

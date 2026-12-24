@@ -50,6 +50,22 @@ export function escapeHtml(value: string | null | undefined) {
     .replaceAll("'", "&#039;");
 }
 
+export type EmailContentBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "facts"; items: Array<{ label: string; value: string }> }
+  | { type: "choices"; items: Array<{ title: string; text: string }> }
+  | { type: "contact"; email: string; phone: string; phoneLabel: string };
+
+/** Email copy has its own readable layout; phone notifications stay separate. */
+export function renderEmailContent(blocks: EmailContentBlock[]) {
+  return blocks.map(block => {
+    if (block.type === "paragraph") return `<p style="margin:0 0 18px;">${escapeHtml(block.text)}</p>`;
+    if (block.type === "facts") return `<table role="presentation" style="width:100%;border-collapse:collapse;margin:6px 0 24px;border-top:1px solid #e3e7e3;border-bottom:1px solid #e3e7e3;">${block.items.map(item => `<tr><td style="padding:10px 16px 10px 0;vertical-align:top;color:#657178;font-size:14px;">${escapeHtml(item.label)}</td><td style="padding:10px 0;vertical-align:top;color:#26323a;font-size:15px;font-weight:600;">${escapeHtml(item.value)}</td></tr>`).join("")}</table>`;
+    if (block.type === "choices") return `<div style="margin:0 0 22px;">${block.items.map((item, index) => `<p style="margin:0 0 18px;"><strong style="color:#26323a;">${index + 1}. ${escapeHtml(item.title)}</strong><br>${escapeHtml(item.text)}</p>`).join("")}</div>`;
+    return `<p style="margin:22px 0 0;color:#657178;font-size:14px;">Questions? <a href="mailto:${escapeHtml(block.email)}" style="color:#17624f;text-decoration:underline;">${escapeHtml(block.email)}</a> or <a href="tel:${escapeHtml(block.phone)}" style="color:#17624f;text-decoration:underline;">${escapeHtml(block.phoneLabel)}</a>.</p>`;
+  }).join("");
+}
+
 export const notificationPreferenceInstructionsText =
   "Email preferences: Profile > Notifications.";
 

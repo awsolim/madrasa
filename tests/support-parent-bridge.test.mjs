@@ -19,7 +19,7 @@ function fixture(onResult,initialOrigin=null) {
   fetch:async(url,options)=>{requests.push({url,options});return{ok:true,status:200,json:async()=>({title:'Quran Class',entries:[]})};},
   require:name=>{
    if(name==='react/jsx-runtime')return jsx;
-   if(name==='react')return{useEffect:fn=>effects.push(fn),useState:value=>[typeof value==='function'?value():value,()=>{}],useRef:()=>({current:ref++===0?{contentWindow:child}:null})};
+   if(name==='react')return{useEffect:fn=>effects.push(fn),useState:value=>[typeof value==='function'?value():value,()=>{}],useRef:()=>({current:ref++===0?{contentWindow:child,getAttribute:()=>null}:null})};
    if(name==='react-dom')return{createPortal:tree=>tree};
    if(name.endsWith('/use-notification-counts'))return{useSessionUserId:()=> 'admin'};
    if(name.endsWith('/use-modal-behavior'))return{useHideMobileChromeWhileMounted(){},useModalFocusTrap:(_ref,_active,close)=>{escape=close;}};
@@ -27,6 +27,7 @@ function fixture(onResult,initialOrigin=null) {
    if(name.endsWith('/workspace-navigation'))return{useWorkspaceRouter:()=>({back:()=>navigation.push(['back']),replace:href=>navigation.push(['replace',href])}),useWorkspacePathname:()=>'/m/demo/admin/students/parent/view'};
    if(name.endsWith('/navigation-origin'))return{previousNavigationOrigin:()=>origin};
    if(name.endsWith('/support-view/uuid'))return uuid;
+   if(name.endsWith('/support-view/history'))return{supportViewVisit:(_scope,returnHref)=>({id:'visit',closed:false,returnHref}),closeSupportViewVisit(){}};
    throw Error(name);
   }
  });

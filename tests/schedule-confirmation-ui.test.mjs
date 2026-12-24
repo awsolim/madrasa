@@ -1,3 +1,4 @@
+import * as transitionMessage from '../src/lib/programs/transition-message.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -17,6 +18,7 @@ function harness({family=false,expired=false}={}){
   if(n==='react/jsx-runtime')return jsx;if(n==='react-dom')return{createPortal:t=>t};
   if(n==='react')return{useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v]},useRef:initial=>{const i=cursor++;return slots[i]??={current:initial}},useEffect:(fn,deps)=>{const i=cursor++;if(!slots[i]||deps.some((d,j)=>d!==slots[i][j])){slots[i]=deps;effects.push(fn)}}};
   if(n.endsWith('/section-transition'))return sectionPolicy;
+ if(n.endsWith('/transition-message'))return transitionMessage;
   if(n.endsWith('/workspace-link'))return{default:()=>null};
   if(n.endsWith('/client-cache'))return{loadCachedSession:async()=>({access_token:'synthetic'})};
   if(n.endsWith('/query-cache'))return{invalidatePrivateSnapshots(){},invalidateQueryPrefix(){}};
@@ -41,12 +43,12 @@ test('admin reviews immediate attendance and an individual price without choosin
 });
 test('family confirmation presents the student, schedule, price, start and direct class contacts',async()=>{
  const h=harness({family:true});let t=await ready(h);
- assert.match(text(t),/Confirm your new schedule/);assert.match(text(t),/Weekend School/);assert.match(text(t),/does not charge you now/);
+ assert.match(text(t),/One-day attendance is ending/);assert.match(text(t),/Weekend School/);assert.match(text(t),/does not charge you now/);assert.match(text(t),/one-day-a-week attendance/i);assert.match(text(t),/Do not continue/);assert.match(text(t),/cancellation of future billing/);
  assert.ok(nodes(t).some(n=>n.type==='a'&&n.props.href.startsWith('mailto:awsolim@gmail.com')));
  assert.ok(nodes(t).some(n=>n.type==='a'&&n.props.href==='tel:+17806559057'));
  button(t,'Confirm and continue').props.onClick();await flush();assert.equal(h.calls.find(c=>c.body).body.action,'accept');
 });
 test('an expired January request stays expired and cannot silently become a February agreement',async()=>{
  const h=harness({family:true,expired:true}),t=await ready(h);
- assert.equal(button(t,'Confirm and continue').props.disabled,true);assert.match(text(t),/Start date passed/);assert.equal(h.calls.filter(c=>c.body).length,0);
+ assert.equal(button(t,'Confirm and continue').props.disabled,true);assert.match(text(t),/Response deadline passed/);assert.equal(h.calls.filter(c=>c.body).length,0);
 });

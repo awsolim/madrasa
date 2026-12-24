@@ -51,7 +51,7 @@ export function AdminProgramsPage({ slug }: { slug: string }) {
 export function AdminStudentsPage({ slug }: { slug: string }) {
   return (
     <>
-      <PageTitleBar title="Members" tone="teal" />
+      <PageTitleBar title="Members" backHref={`/m/${slug}/admin/masjid`} backLabel="Masjid" tone="teal" />
       <AdminWorkspace>
         <AdminMembersData slug={slug} />
       </AdminWorkspace>

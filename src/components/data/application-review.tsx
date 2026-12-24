@@ -26,6 +26,7 @@ import {
   scheduleSummary,
 } from "@/components/data/supabase-public-sections";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { StudentActivityDetails } from "@/components/data/student-activity-details";
 import type { StudentRecordAction } from "@/components/data/student-record-actions";
 import { useModalFocusTrap } from "@/hooks/use-modal-behavior";
 import { friendlyErrorMessage } from "@/lib/errors";
@@ -607,6 +608,7 @@ function ApplicationDetailsDrawer({
                       </div>
                       <p className="mt-0.5 text-[11px] text-[#7B858C]">{formatFinanceDate(event.created_at)} · {event.actor_name}</p>
                       {event.context ? <p className="mt-0.5 text-[11px] font-medium text-[#52616A]">{event.context}</p> : null}
+                      <StudentActivityDetails event={event} />
                     </div>
                   ))}
                 </div>
@@ -905,7 +907,7 @@ function ApplicationConfirmActionModal({
         <div className="mt-5 flex items-center justify-between gap-3">
           <p className="flex-1 text-xs font-semibold text-[#C0392B]">{error ?? ""}</p>
           <div className="flex shrink-0 gap-2">
-            <button type="button" onClick={onClose} disabled={busy} className="min-h-10 px-3 text-sm font-semibold text-[#6B747B] disabled:opacity-50">Close</button>
+            <button type="button" data-modal-initial-focus onClick={onClose} disabled={busy} className="min-h-10 px-3 text-sm font-semibold text-[#6B747B] disabled:opacity-50">Close</button>
             <button
               type="button"
               disabled={busy}
@@ -1018,7 +1020,8 @@ export function ApplicationDecisionModal({
         : bypassPayment
           ? "Your application was accepted and you have been admitted. Payment By-passed."
           : "Your application was accepted. Complete checkout to activate enrollment.";
-  const [note, setNote] = useState(defaultNote);
+  // Null keeps the suggested message; focusing the field opts into a custom (or empty) message.
+  const [note, setNote] = useState<string | null>(null);
 
   function selectBillingMode(type: PaymentType) {
     setBillingMode(type);
@@ -1045,7 +1048,7 @@ export function ApplicationDecisionModal({
       paymentType: billingMode,
       priceMonthlyCents: target.action === "approved" && !bypassPayment && billingMode === "monthly" ? numericPrice : null,
       priceAnnualCents: target.action === "approved" && !bypassPayment && billingMode === "annual" ? numericPrice : null,
-      note: note.trim() || defaultNote,
+      note: note === null ? defaultNote : note.trim() || null,
     });
   }
 
@@ -1152,7 +1155,9 @@ export function ApplicationDecisionModal({
         <label className="mt-5 block">
           <span className="text-xs font-semibold uppercase tracking-wide text-[#6B747B]">Message</span>
           <textarea
-            value={note}
+            value={note ?? ""}
+            placeholder={note === null ? defaultNote : undefined}
+            onFocus={() => setNote((current) => current ?? "")}
             onChange={(event) => setNote(event.target.value)}
             className="mt-1 min-h-28 w-full resize-none rounded-[14px] border border-[#B9C3C8] px-3 py-2 text-sm leading-6 outline-none focus:border-[#2F8FB3]"
           />

@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { escapeHtml, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText, renderEmailShell, sendEmail } from "@/lib/email/resend";
+import { escapeHtml, notificationPreferenceInstructionsHtml, notificationPreferenceInstructionsText, renderEmailContent, renderEmailShell, sendEmail, type EmailContentBlock } from "@/lib/email/resend";
 import type { Database } from "@/lib/supabase/types";
 import { filterNotificationRecipients, type NotificationCategory } from "@/lib/notifications/preferences";
 
@@ -10,6 +10,7 @@ type NotificationEmail = {
   subject: string;
   title: string;
   message: string;
+  content?: EmailContentBlock[];
   preview?: string;
   action?: { label: string; href: string };
   replyTo?: string | null;
@@ -38,6 +39,7 @@ export async function sendProfileNotificationEmails(
   ).values());
   const results = await Promise.allSettled(recipients.map((profile) => {
     const action = profile.account_type?.toLowerCase() === "admin" ? email.adminAction ?? email.action : email.action;
+    const contact = email.content?.filter(block => block.type === "contact") ?? [];
     return sendEmail({
     to: profile.email as string,
     subject: email.subject,
@@ -45,8 +47,8 @@ export async function sendProfileNotificationEmails(
       eyebrow: email.eyebrow,
       title: email.title,
       preview: (email.preview ?? email.message).replace(/\s+/g, " ").slice(0, 240),
-      body: `<p style="margin:0;white-space:pre-line;">${escapeHtml(email.message)}</p>${!action ? '<p style="margin:18px 0 0;color:#26323a;font-weight:600;">Open the app to view or respond to this update.</p>' : ""}`,
-      footer: notificationPreferenceInstructionsHtml,
+      body: `${email.content ? renderEmailContent(email.content.filter(block => block.type !== "contact")) : `<p style="margin:0;white-space:pre-line;">${escapeHtml(email.message)}</p>`}${!action ? '<p style="margin:18px 0 0;color:#26323a;font-weight:600;">Open the app to view or respond to this update.</p>' : ""}`,
+      footer: `${contact.length ? renderEmailContent(contact) : ""}${notificationPreferenceInstructionsHtml}`,
       action,
     }),
     text: `${email.title}\n\n${email.message}\n\n${action ? `${action.label}: ${action.href}` : "Open the app to view or respond to this update."}\n\n${notificationPreferenceInstructionsText}`,
