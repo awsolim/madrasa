@@ -14,6 +14,12 @@ import {
   liveScheduleChangeStates,
 } from "@/lib/programs/schedule-change-policy";
 import { logServerError } from "@/lib/monitoring/log-error";
+import {
+  admissionTracks,
+  isSectionTransition,
+  immediateTransitionQuote,
+} from "@/lib/programs/section-transition";
+import { madrasaSupport } from "@/lib/help/contact";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const headers = { "Cache-Control": "private, no-store" };
@@ -86,12 +92,27 @@ async function family(
 }
 function display(c: ScheduleChange, staff = false) {
   const d = c.change_details;
+  let billingStartsAt = c.effective_at;
+  if (d.attendanceOnAcceptance && c.status === "awaiting_acceptance") {
+    try {
+      billingStartsAt = immediateTransitionQuote(
+        d.transitionDeadlineMonth!,
+        d.timeZone,
+        d.priceChanged ? d.renewalAt : null,
+      ).billingStartsAt;
+    } catch {
+      /* Expired requests remain readable, with confirmation disabled. */
+    }
+  }
   return {
     id: c.id,
     status: c.status,
     programId: c.program_id,
     studentId: c.student_profile_id,
     effectiveAt: c.effective_at,
+    billingStartsAt,
+    attendanceOnAcceptance: d.attendanceOnAcceptance ?? false,
+    attendanceAppliedAt: d.attendanceAppliedAt ?? null,
     programTitle: d.programTitle,
     studentName: d.studentName,
     fromNames: d.fromNames,
@@ -100,6 +121,10 @@ function display(c: ScheduleChange, staff = false) {
     amountCents: d.amountCents,
     paymentType: d.paymentType,
     priceChanged: d.priceChanged,
+    transitionMonth: d.transitionMonth ?? null,
+    transitionDeadlineMonth: d.transitionDeadlineMonth ?? null,
+    acceptBefore: d.acceptBefore ?? c.effective_at,
+    contact: d.transitionMonth ? madrasaSupport : null,
     timeZone: d.timeZone,
     error:
       c.status === "review"
@@ -174,9 +199,10 @@ export async function GET(request: Request) {
         {
           preview: {
             enrollmentId: p.enrollment.id,
-            tracks: p.tracks
-              .filter((t) => t.is_active)
-              .map((t) => ({ id: t.id, name: t.name })),
+            tracks: admissionTracks(p.program, p.tracks).map((t) => ({
+              id: t.id,
+              name: t.name,
+            })),
             currentTracks: p.currentTracks,
             amountCents: p.details.oldAmountCents,
             priceEditable: p.priceEditable,
@@ -184,6 +210,30 @@ export async function GET(request: Request) {
             timeZone: p.details.timeZone,
             paymentType: p.details.paymentType,
             snapshot: p.details.snapshot,
+            transitionMonth: isSectionTransition(
+              p.program,
+              p.currentTracks,
+              p.program.required_program_track_id
+                ? [p.program.required_program_track_id]
+                : [],
+            )
+              ? p.program.track_transition_month
+              : null,
+            transitionPriceCents:
+              p.program.track_transition_price_cents ?? null,
+            billingStartsAt: isSectionTransition(
+              p.program,
+              p.currentTracks,
+              p.program.required_program_track_id
+                ? [p.program.required_program_track_id]
+                : [],
+            )
+              ? immediateTransitionQuote(
+                  p.program.track_transition_month!,
+                  p.details.timeZone,
+                  p.details.renewalAt,
+                ).billingStartsAt
+              : null,
           },
         },
         { headers },
@@ -266,11 +316,35 @@ export async function POST(request: Request) {
           user.id,
           typeof body.slug === "string" ? body.slug : null,
         );
-      await scheduleRPC(db, "respond_schedule_change", {
-        p_id: c.id,
-        p_actor: user.id,
-        p_action: body.action,
-      });
+      if (
+        body.action === "accept" &&
+        c.change_details.attendanceOnAcceptance &&
+        c.status === "awaiting_acceptance"
+      ) {
+        const d = c.change_details;
+        const quote = immediateTransitionQuote(
+          d.transitionDeadlineMonth!,
+          d.timeZone,
+          d.priceChanged ? d.renewalAt : null,
+        );
+        if (
+          typeof body.billingStartsAt !== "string" ||
+          Date.parse(body.billingStartsAt) !== Date.parse(quote.billingStartsAt)
+        )
+          throw Error(
+            "The billing date changed. Reload the terms and review the new date before confirming.",
+          );
+        await scheduleRPC(db, "accept_immediate_transition", {
+          p_id: c.id,
+          p_actor: user.id,
+          p_billing_at: quote.billingStartsAt,
+        });
+      } else
+        await scheduleRPC(db, "respond_schedule_change", {
+          p_id: c.id,
+          p_actor: user.id,
+          p_action: body.action,
+        });
       if (body.action !== "decline") await processScheduleChange(db, c.id);
       const updated = await db
         .from("program_track_switch_requests")
@@ -323,6 +397,12 @@ export async function POST(request: Request) {
         throw Error("Choose valid sections.");
       validateScheduleSelection(p.program, p.tracks, body.trackIds, p.student);
       if (
+        p.program.required_program_track_id &&
+        (body.trackIds.length !== 1 ||
+          body.trackIds[0] !== p.program.required_program_track_id)
+      )
+        throw Error("Choose the current required schedule.");
+      if (
         !Number.isSafeInteger(body.amountCents) ||
         body.amountCents < 0 ||
         body.amountCents > 1_000_000
@@ -341,13 +421,35 @@ export async function POST(request: Request) {
         [...body.trackIds].sort().join() === [...p.currentTracks].sort().join()
       )
         throw Error("Choose a different schedule or price.");
-      const requiresAcceptance = body.amountCents > p.details.oldAmountCents;
+      const transition = isSectionTransition(
+        p.program,
+        p.currentTracks,
+        body.trackIds,
+      );
+      if (
+        transition &&
+        (await scheduleRPC<number>(db, "immediate_transition_ready", {})) !== 1
+      )
+        throw Error(
+          "The transition database update is required before sending requests.",
+        );
+      const requiresAcceptance =
+        transition || body.amountCents > p.details.oldAmountCents;
+      const start = transition
+        ? immediateTransitionQuote(
+            p.program.track_transition_month!,
+            p.details.timeZone,
+            priceChanged ? p.details.renewalAt : null,
+          )
+        : null;
       const effectiveAt = scheduleChangeTiming(
-        priceChanged
-          ? p.details.renewalAt!
-          : body.effectiveAt === "now"
-            ? new Date().toISOString()
-            : String(body.effectiveAt),
+        start
+          ? start.billingStartsAt
+          : priceChanged
+            ? p.details.renewalAt!
+            : body.effectiveAt === "now"
+              ? new Date().toISOString()
+              : String(body.effectiveAt),
         requiresAcceptance,
       );
       if (
@@ -361,6 +463,14 @@ export async function POST(request: Request) {
         ...p.details,
         priceChanged,
         requiresAcceptance,
+        ...(start
+          ? {
+              transitionMonth: start.month,
+              transitionDeadlineMonth: p.program.track_transition_month,
+              acceptBefore: start.acceptBefore,
+              attendanceOnAcceptance: true,
+            }
+          : {}),
         amountCents: body.amountCents,
         toNames: p.tracks
           .filter((t) => body.trackIds.includes(t.id))

@@ -55,6 +55,9 @@ export type Database = {
         Row: {
           id: string;
           public_slug?: string | null;
+          required_program_track_id?: string | null;
+          track_transition_month?: string | null;
+          track_transition_price_cents?: number | null;
           mosque_id: string;
           teacher_profile_id: string | null;
           director_profile_id: string | null;

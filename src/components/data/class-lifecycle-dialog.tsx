@@ -6,12 +6,14 @@ import { loadCachedSession } from "@/lib/client-cache";
 import { useHideMobileChromeWhileMounted, useModalFocusTrap } from "@/hooks/use-modal-behavior";
 import type { ClassLifecycleAction, ClassLifecyclePlan } from "@/lib/programs/lifecycle-policy";
 import type { Database } from "@/lib/supabase/types";
+import { SectionTransitionDialog } from "./section-transition-dialog";
 
 type Operation = Database["public"]["Tables"]["program_lifecycle_operations"]["Row"];
 type Snapshot = { program: { title: string; lifecycle_status: string; publication_status: string; access_ends_at: string | null; schedule_timezone: string | null }; operations: Operation[] };
 const nextClassAction = ({ program }: Snapshot): ClassLifecycleAction => program.access_ends_at || ["cancelled", "completed", "archived"].includes(program.lifecycle_status) ? "archive" : program.lifecycle_status === "paused" ? "resume" : "pause";
 
-export function ClassLifecycleDialog({ programId, onClose, onUpdated }: { programId: string; onClose: () => void; onUpdated: () => void }) {
+export function ClassLifecycleDialog({ programId, onClose, onUpdated, applicationsHref }: { programId: string; onClose: () => void; onUpdated: () => void; applicationsHref?: string }) {
+  const [sectionOpen, setSectionOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [action, setAction] = useState<ClassLifecycleAction>("pause");
   const [reason, setReason] = useState("");
@@ -23,7 +25,7 @@ export function ClassLifecycleDialog({ programId, onClose, onUpdated }: { progra
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(modalRef, true, () => { if (!busy) onClose(); });
+  useModalFocusTrap(modalRef, !sectionOpen, () => { if (!busy) onClose(); });
   useHideMobileChromeWhileMounted();
   const url = `/api/programs/${programId}/lifecycle`;
 
@@ -98,6 +100,7 @@ export function ClassLifecycleDialog({ programId, onClose, onUpdated }: { progra
   const activeCount = preview?.plan.students.filter((s) => s.active).length ?? 0;
   const money = (amount: number, currency: string) => new Intl.NumberFormat("en-CA", { style: "currency", currency }).format(amount / 100);
 
+  if (sectionOpen) return <SectionTransitionDialog programId={programId} applicationsHref={applicationsHref} onClose={() => setSectionOpen(false)} onUpdated={onUpdated} />;
   return createPortal(
     <div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-[#26323A]/40 p-4 backdrop-blur-sm">
       <div ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="class-lifecycle-title" tabIndex={-1} className="flex max-h-[calc(100svh-40px)] w-full max-w-2xl flex-col overflow-hidden rounded-[22px] bg-white text-[#26323A] outline-none">
@@ -111,6 +114,7 @@ export function ClassLifecycleDialog({ programId, onClose, onUpdated }: { progra
           {unfinished ? <section className="space-y-3"><h3 className="font-semibold">Update in progress</h3><p className="text-sm leading-6 text-[#52616A]">Applications are closed while this update is completed. {unfinished.completed_steps.length} billing steps are saved. Continuing will skip those steps.</p>{unfinished.last_error ? <p className="text-sm text-[#A22F25]">{unfinished.last_error}</p> : null}<button type="button" disabled={busy} onClick={() => void run(unfinished.id)} className="min-h-11 rounded-md bg-[#17624F] px-5 font-semibold text-white disabled:opacity-50">Continue</button></section> : null}
           {unnotified && !unfinished ? <div className="flex items-center justify-between gap-4 border-b border-[#E3E8EC] pb-4"><p className="text-sm text-[#52616A]">The class update is saved. Notifications need processing.</p><button type="button" disabled={busy} onClick={() => void retryNotifications(unnotified.id)} className="min-h-10 px-3 text-sm font-semibold text-[#17624F]">Retry</button></div> : null}
           {snapshot && !unfinished && !archived && !preview ? <>
+            {!ending ? <button type="button" onClick={() => setSectionOpen(true)} className="press-feedback flex min-h-12 w-full items-center justify-between border-b border-[#DDE5E0] pb-3 text-left text-sm font-semibold text-[#17624F]">Schedule transition <span aria-hidden>›</span></button> : null}
             {ending ? <p className="text-sm leading-6">Future billing has stopped. Student access ends {new Date(snapshot.program.access_ends_at!).toLocaleString("en-CA", { timeZone: snapshot.program.schedule_timezone || "America/Edmonton" })}. Archive the class after access has ended.</p> : null}
             <label className="grid gap-2 text-sm font-semibold">Action<select value={action} disabled={busy} onChange={(e) => setAction(e.target.value as ClassLifecycleAction)} className="h-11 rounded-[10px] border border-[#B9C3C8] bg-white px-3">
               {!ending && !["cancelled", "completed"].includes(snapshot.program.lifecycle_status) ? <><option value={snapshot.program.lifecycle_status === "paused" ? "resume" : "pause"}>{snapshot.program.lifecycle_status === "paused" ? "Resume" : "Pause"}</option><option value="end">End</option></> : null}

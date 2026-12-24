@@ -32,7 +32,13 @@ export function PortalRouteGuard({ children, slug }: { children: React.ReactNode
       }
 
       setAllowedUserId(null);
-      router.replace(browserHref(`/m/${slug}/programs`, slug, window.location.hostname));
+      // Action links from email must survive sign-in. Ordinary signed-out
+      // history entries still return to the guest starting point.
+      const path = window.location.pathname || "";
+      const local = path.startsWith(`/m/${slug}/`) ? path.slice(`/m/${slug}`.length) : path;
+      const actionLink = /^\/portal\/schedule-changes\/[0-9a-f-]{36}$/i.test(local);
+      const destination = actionLink ? `/m/${slug}/login?returnTo=${encodeURIComponent(`/m/${slug}${local}`)}` : `/m/${slug}/programs`;
+      router.replace(browserHref(destination, slug, window.location.hostname));
     })().catch(() => { if (!cancelled) setAccessError(accountConnectionMessage); }).finally(() => clearTimeout(startupTimeout));
 
     return () => {

@@ -16,8 +16,8 @@ async function call(programId: string, body: object) {
   if (!response.ok) throw Object.assign(new Error(result.error || "Tuition could not be checked."), { operationId: result.operationId });
   return result;
 }
-export function MonthTuitionDialog({ programId, studentId, studentName, requestId, timeZone, onClose, onSaved }: {
-  programId: string; studentId: string; studentName: string; requestId?: string; timeZone: string; onClose: () => void; onSaved: () => void;
+export function MonthTuitionDialog({ programId, studentId, studentName, requestId, timeZone, onClose, onSaved, onCancelled }: {
+  programId: string; studentId: string; studentName: string; requestId?: string; timeZone: string; onClose: () => void; onSaved: () => void; onCancelled?: () => void;
 }) {
   const [preview, setPreview] = useState<MonthTuitionPreview | null>(null);
   const [amount, setAmount] = useState("");
@@ -78,6 +78,8 @@ export function MonthTuitionDialog({ programId, studentId, studentName, requestI
     try {
       const result = await call(programId, { action: "cancel", confirmed: true, studentProfileId: studentId, operationId: pendingId });
       invalidateQueryPrefix(`billing-month:${programId}:`); invalidatePrivateSnapshots("student-activity:");
+      invalidatePrivateSnapshots(`payment-history:${programId}:`);
+      if (result.status === "cancelled" && onCancelled) { onSaved(); onCancelled(); return; }
       setPendingId(undefined); setCancelReview(false); onSaved(); await load(preview?.month);
       if (result.status === "applied") setError("This change had already completed. Set a new monthly amount to revise it.");
     } catch (error) { setError((error as Error).message); }
@@ -88,7 +90,7 @@ export function MonthTuitionDialog({ programId, studentId, studentName, requestI
     <h2 id="month-tuition-title" className="text-lg font-semibold">Adjust month</h2><p className="mt-1 text-sm text-[#52616A]">{preview?.studentName || studentName}</p>
     {loading ? <p role="status" className="flex items-center gap-2 py-6"><span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-[#CDD7D2] border-t-[#17624F]" />Checking payments…</p>
       : saved ? <p role="status" className="my-6 font-medium text-[#17624F]">Tuition updated. Future monthly tuition is unchanged.</p>
-      : pendingId ? <p className="my-5 text-sm">{cancelReview ? "Cancel unfinished work? Completed credits will remain recorded. An unpaid request created by this change will be closed." : `The ${preview ? monthName(preview.month) : "tuition"} change needs confirmation. Recheck it before starting another.`}</p>
+      : pendingId ? <div className="my-5 space-y-3 text-sm"><p>{cancelReview ? "Cancel this unfinished change?" : `The ${preview ? monthName(preview.month) : "tuition"} change is unfinished.`}</p><p className="text-[#52616A]">{cancelReview ? "Existing bills stay due. Completed payments and credits are kept. Only an unpaid extra bill created by this change will be closed." : "Recheck to finish it, or cancel it before setting new return terms."}</p></div>
       : preview ? <div className="mt-5 space-y-4">
         <label className="block text-sm font-medium">Month<select aria-label="Tuition month" disabled={review || busy} value={preview.month} onChange={e => void load(e.target.value)} className="mt-1 min-h-11 w-full rounded-md border border-[#CDD7D2] bg-white px-3">{billingMonthOptions(preview.firstMonth,preview.currentMonth).map(month => <option key={month} value={month}>{monthName(month)}</option>)}</select></label>
         <div className="flex justify-between text-sm"><span>Already paid</span><strong>{money(preview.paidCents)}</strong></div>

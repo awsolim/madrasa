@@ -19,7 +19,15 @@ export async function checkStripeBilling(stripe: Stripe, subscriptionId: string,
   }
   const subscription = await stripe.subscriptions.retrieve(subscriptionId, {}, requestOptions());
   observeSubscription?.(subscription);
-  const adjustments = knownAdjustments ?? (subscription.metadata.program_id ? await readCycleAdjustments(createSupabaseServiceClient(), subscription.metadata.program_id, subscription.metadata.student_profile_id) : []);
+  const candidates = knownAdjustments ?? (subscription.metadata.program_id ? await readCycleAdjustments(createSupabaseServiceClient(), subscription.metadata.program_id, subscription.metadata.student_profile_id) : []);
+  // A class-wide batch may supply multiple students' adjustments. Scope them
+  // before checking pending tuition, waivers or external-payment evidence.
+  const programId = subscription.metadata.program_id, studentId = subscription.metadata.student_profile_id;
+  const adjustments = candidates.filter(adjustment => programId && studentId
+    ? adjustment.program_id === programId && adjustment.student_profile_id === studentId
+    : adjustment.stripe_subscription_id === subscriptionId
+      && (!programId || adjustment.program_id === programId)
+      && (!studentId || adjustment.student_profile_id === studentId));
   const invoices: InvoiceEvidence[] = [];
   let startingAfter: string | undefined;
   let complete = false;

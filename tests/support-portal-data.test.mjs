@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {helpContact} from './helpers/help-contact.mjs';
+import {sectionPolicy} from './helpers/section-transition.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
@@ -25,7 +27,7 @@ function harness(tweak=()=>{}) {
   then(yes,no){return Promise.resolve({data:fields==='*'?data:data.map(row=>Object.fromEntries(fields.split(',').map(field=>[field,row[field]??null]))),error:null}).then(yes,no);},
   insert(){throw Error('mutation');},update(){throw Error('mutation');},delete(){throw Error('mutation');},upsert(){throw Error('mutation');},
  };return q;},rpc:async(name,args)=>{calls.push(['rpc',name,args]);assert.equal(name,'get_program_detail_snapshot');return{data:structuredClone(supportPortalFixture.publicDetails[args.p_program_id]),error:null};}};
- vm.runInNewContext(code,{exports,Set,Array,Promise,Error,require:name=>name==='server-only'?{}:{isCurrentEnrollmentStatus}});
+ vm.runInNewContext(code,{exports,Set,Array,Promise,Error,require:name=>name==='server-only'?{}:name.endsWith('/help/contact')?helpContact:name.endsWith('/section-transition')?sectionPolicy:{isCurrentEnrollmentStatus}});
  return {calls,run:()=>exports.loadSupportPortal(db,{mosque:{id:'mosque',slug:'demo'},profile:supportPortalFixture.profile})};
 }
 test('server portal reads exclude other families and foreign-tenant links, and do not expose Stripe credentials',async()=>{

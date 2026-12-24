@@ -255,33 +255,40 @@ export async function cancelMonthTuitionChange(db: DB, record: CycleAdjustmentRe
   if (record.status === "applied") return "applied";
   const claimed = await db.rpc("claim_month_tuition_change", { p_id: record.id });
   if (claimed.error || !claimed.data) throw new Error("This change is still processing. Wait a few minutes before cancelling it.");
-  const change = record.tuition_change as unknown as MonthTuitionChange;
-  if (change.source === "registration") {
-    const current = await db.from("program_payment_terms").select("opening_tuition").eq("id", change.termsId!).single();
-    if (current.error) throw new Error("The current agreement could not be checked.");
-    const policy = parseOpeningTuition(current.data.opening_tuition);
-    const amount = policy ? change.month === policy.month ? policy.settlement === "waiver" ? 0 : policy.amountCents : policy.monthAmounts?.[change.month] ?? change.monthlyCents : null;
-    if (policy && amount === change.desiredCents) {
-      const saved = await db.from("program_cycle_adjustments").update({ status: "applied", applied_at: new Date().toISOString(), lease_until: null }).eq("id", record.id);
-      if (saved.error) throw saved.error;
-      return "applied";
+  try {
+    const change = record.tuition_change as unknown as MonthTuitionChange;
+    if (change.source === "registration") {
+      const current = await db.from("program_payment_terms").select("opening_tuition").eq("id", change.termsId!).single();
+      if (current.error) throw new Error("The current agreement could not be checked.");
+      const policy = parseOpeningTuition(current.data.opening_tuition);
+      const amount = policy ? change.month === policy.month ? policy.settlement === "waiver" ? 0 : policy.amountCents : policy.monthAmounts?.[change.month] ?? change.monthlyCents : null;
+      if (policy && amount === change.desiredCents) {
+        const saved = await db.from("program_cycle_adjustments").update({ status: "applied", applied_at: new Date().toISOString(), lease_until: null }).eq("id", record.id);
+        if (saved.error) throw saved.error;
+        return "applied";
+      }
+    } else if (change.desiredCents > change.tuitionCents) {
+      const stripe = getStripe(), options = adjustmentOptions(change.accountId);
+      const history = await subscriptionInvoices(stripe, change.subscriptionId!, options);
+      const matches = history.filter(i=>i.metadata?.month_tuition_change_id === record.id);
+      if (matches.length > 1) throw new Error("Payment requests need individual review.");
+      const invoice = matches[0];
+      if (invoice) {
+        if (idOf(invoice.customer) !== change.customerId || idOf(invoice.parent?.subscription_details?.subscription) !== change.subscriptionId) throw new Error("Invoice ownership changed.");
+        if (invoice.amount_paid > 0) throw new Error("A payment was received. Recheck the change to finish recording it.");
+        await assertNoPaymentInFlight(stripe, invoice.id, options);
+        if (invoice.status === "draft") await stripe.invoices.del(invoice.id, {}, { ...options, idempotencyKey: `tuition:${record.id}:cancel-draft` });
+        else if (["open", "uncollectible"].includes(invoice.status ?? "")) await stripe.invoices.voidInvoice(invoice.id, {}, { ...options, idempotencyKey: `tuition:${record.id}:cancel-invoice` });
+        else if (invoice.status !== "void") throw new Error("The invoice changed. Recheck it before cancelling.");
+      }
     }
-  } else if (change.desiredCents > change.tuitionCents) {
-    const stripe = getStripe(), options = adjustmentOptions(change.accountId);
-    const history = await subscriptionInvoices(stripe, change.subscriptionId!, options);
-    const matches = history.filter(i=>i.metadata?.month_tuition_change_id === record.id);
-    if (matches.length > 1) throw new Error("Payment requests need individual review.");
-    const invoice = matches[0];
-    if (invoice) {
-      if (idOf(invoice.customer) !== change.customerId || idOf(invoice.parent?.subscription_details?.subscription) !== change.subscriptionId) throw new Error("Invoice ownership changed.");
-      if (invoice.amount_paid > 0) throw new Error("A payment was received. Recheck the change to finish recording it.");
-      await assertNoPaymentInFlight(stripe, invoice.id, options);
-      if (invoice.status === "draft") await stripe.invoices.del(invoice.id, {}, { ...options, idempotencyKey: `tuition:${record.id}:cancel-draft` });
-      else if (["open", "uncollectible"].includes(invoice.status ?? "")) await stripe.invoices.voidInvoice(invoice.id, {}, { ...options, idempotencyKey: `tuition:${record.id}:cancel-invoice` });
-      else if (invoice.status !== "void") throw new Error("The invoice changed. Recheck it before cancelling.");
-    }
+    const saved = await db.from("program_cycle_adjustments").update({ status: "cancelled", lease_until: null, tuition_change: { ...change, cancelledBy: actorId } as unknown as Json }).eq("id", record.id);
+    if (saved.error) throw new Error("Cancellation is still being confirmed. Recheck before creating another change.");
+    return "cancelled";
+  } catch (error) {
+    // Release the lease so a provider/read failure can be rechecked immediately.
+    // Keep the operation unfinished until cancellation is confirmed.
+    await db.from("program_cycle_adjustments").update({ lease_until: null }).eq("id", record.id).eq("status", "processing");
+    throw error;
   }
-  const saved = await db.from("program_cycle_adjustments").update({ status: "cancelled", lease_until: null, tuition_change: { ...change, cancelledBy: actorId } as unknown as Json }).eq("id", record.id);
-  if (saved.error) throw new Error("Cancellation is still being confirmed. Recheck before creating another change.");
-  return "cancelled";
 }

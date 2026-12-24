@@ -7,6 +7,8 @@ import { liveScheduleChangeStates } from "./schedule-change-policy";
 import { sendProfileNotificationEmails } from "@/lib/email/notifications";
 import { getTenantAppUrl } from "@/lib/email/resend";
 import { sendPushNotification } from "@/lib/push/send-push";
+import { madrasaSupport } from "@/lib/help/contact";
+import { immediateTransitionQuote } from "./section-transition";
 
 type DB = SupabaseClient<Database>;
 type RequestRow =
@@ -23,9 +25,16 @@ export type ChangeDetails = {
   paymentType: string;
   priceChanged: boolean;
   requiresAcceptance: boolean;
+  transitionMonth?: string | null;
+  transitionDeadlineMonth?: string | null;
+  acceptBefore?: string | null;
+  attendanceOnAcceptance?: boolean;
+  attendanceAppliedAt?: string;
+  originalSnapshot?: Record<string, Json>;
   renewalAt: string | null;
   stripeAccountId: string | null;
   originalScheduleId: string | null;
+  finishedOriginalScheduleId?: string;
   originalSchedule?: Json;
   scheduleId?: string;
   newPriceId?: string;
@@ -325,24 +334,57 @@ export async function notifyScheduleChange(db: DB, c: ScheduleChange) {
     d = c.change_details,
     path = `/portal/schedule-changes/${c.id}`;
   const title = pending
-    ? "Schedule change to review"
-    : c.status === "applied"
-      ? "Schedule changed"
-      : c.status === "review"
-        ? "Schedule change needs review"
-        : c.status === "cancelled"
-          ? "Schedule change cancelled"
-          : c.status === "declined"
-            ? "Schedule change declined"
-            : "Schedule change scheduled";
+    ? d.transitionMonth
+      ? "Confirm your new schedule"
+      : "Schedule change to review"
+    : d.attendanceAppliedAt && ["scheduled", "applied"].includes(c.status)
+      ? "Both-day attendance confirmed"
+      : c.status === "cancelled" && d.attendanceAppliedAt
+        ? "Future tuition change cancelled"
+        : c.status === "applied"
+          ? "Schedule changed"
+          : c.status === "review"
+            ? "Schedule change needs review"
+            : c.status === "cancelled"
+              ? "Schedule change cancelled"
+              : c.status === "declined"
+                ? "Schedule change declined"
+                : "Schedule change scheduled";
+  const unchanged = ["cancelled", "declined"].includes(c.status);
+  const tuition = new Intl.NumberFormat("en-CA", {
+    style: "currency",
+    currency: "CAD",
+  }).format((unchanged ? d.oldAmountCents : d.amountCents) / 100);
+  let timing = `Starts ${new Date(c.effective_at).toLocaleDateString("en-CA", { timeZone: d.timeZone })}.`;
+  if (d.attendanceOnAcceptance) {
+    if (pending)
+      timing =
+        "Both-day attendance starts immediately when you confirm. The new price starts on the next first of the month after confirmation; no extra current-month payment.";
+    else if (c.status === "declined")
+      timing =
+        "Your decision is recorded. The current arrangement is unchanged. Contact the class team to confirm your last class and final billing.";
+    else if (c.status === "cancelled")
+      timing = d.attendanceAppliedAt
+        ? "The future price change was cancelled. Both-day attendance stays active and the current subscription price continues."
+        : "The request was cancelled. Your current arrangement is unchanged.";
+    else if (d.attendanceAppliedAt)
+      timing = `Both-day attendance is active. ${d.priceChanged ? `New tuition starts ${new Date(c.effective_at).toLocaleDateString("en-CA", { timeZone: d.timeZone })}.` : "Monthly tuition is unchanged."}`;
+    else
+      timing =
+        "Your confirmation is being completed. The class team will review any outstanding setup issue.";
+  }
   await sendProfileNotificationEmails(db, [c.recipient_profile_id], {
     eventKey: `schedule-change:${c.id}:${c.status}`,
     category: "applications",
     subject: `${title} · ${d.studentName} · ${d.programTitle}`,
     title,
-    message: `${d.studentName} · ${d.programTitle}\n${d.fromNames.join(", ")} → ${d.toNames.join(", ")}\nStarts ${new Date(c.effective_at).toLocaleDateString("en-CA", { timeZone: d.timeZone })}.`,
+    message: `${d.studentName} · ${d.programTitle}\n${d.fromNames.join(", ")} → ${d.toNames.join(", ")}\n${tuition}${d.paymentType === "monthly" ? "/month" : d.paymentType === "annual" ? "/year" : ""}. ${timing}${d.transitionMonth && pending ? "\nThe teaching team requires the full weekly schedule to support steady progress and a consistent learning pace for the whole class." : ""}${pending ? `\nConfirm or decline before ${new Date(d.acceptBefore || c.effective_at).toLocaleString("en-CA", { timeZone: d.timeZone })}.` : ""}${d.transitionMonth ? `\nQuestions: ${madrasaSupport.email} · ${madrasaSupport.phoneLabel}.` : ""}`,
     action: {
-      label: pending ? "Review change" : "View change",
+      label: pending
+        ? d.transitionMonth
+          ? "Review and confirm"
+          : "Review change"
+        : "View change",
       href: getTenantAppUrl(mosque.data.slug, path),
     },
   });
@@ -509,6 +551,17 @@ export async function processScheduleChange(db: DB, id: string) {
       : {}),
   };
   try {
+    if (d.attendanceOnAcceptance) {
+      const ready = await scheduleRPC<number>(
+        db,
+        "immediate_transition_ready",
+        {},
+      );
+      if (ready !== 1)
+        throw Error(
+          "The attendance transition update needs review before proceeding.",
+        );
+    }
     if (d.priceChanged && shouldUseStripeConnect() && !d.stripeAccountId)
       throw Error("The billing account needs review.");
     if (c.status === "cancelling") {
@@ -606,6 +659,22 @@ export async function processScheduleChange(db: DB, id: string) {
         options,
       );
       if (!d.configured) {
+        if (d.attendanceOnAcceptance) {
+          const renewal = sub.items.data[0]?.current_period_end;
+          const quote = immediateTransitionQuote(
+            d.transitionDeadlineMonth!,
+            d.timeZone,
+            renewal ? new Date(renewal * 1000).toISOString() : null,
+            Date.parse(c.decided_at || c.requested_at),
+          );
+          if (
+            !renewal ||
+            Date.parse(quote.billingStartsAt) !== Date.parse(c.effective_at)
+          )
+            throw Error(
+              "The subscription renewal changed. Review the accepted billing date.",
+            );
+        }
         if (Date.parse(c.effective_at) < Date.now() + 60_000)
           throw Error(
             "The start date is too close or has passed. Review the change before applying it.",
@@ -621,10 +690,39 @@ export async function processScheduleChange(db: DB, id: string) {
           throw Error(
             "The payment arrangement changed. Review the proposed change.",
           );
-        if (d.originalScheduleId && idOf(sub.schedule) !== d.originalScheduleId)
-          throw Error(
-            "The existing payment schedule changed and needs review.",
-          );
+        if (
+          d.originalScheduleId &&
+          idOf(sub.schedule) !== d.originalScheduleId
+        ) {
+          // A message may be confirmed after an old calendar-alignment schedule
+          // has naturally released the same subscription. Do not treat that
+          // normal renewal as a new, conflicting payment plan.
+          const previous =
+            d.attendanceOnAcceptance && !idOf(sub.schedule)
+              ? await stripe.subscriptionSchedules.retrieve(
+                  d.originalScheduleId,
+                  undefined,
+                  options,
+                )
+              : null;
+          if (
+            !previous ||
+            !["completed", "released"].includes(previous.status) ||
+            previous.end_behavior !== "release" ||
+            (idOf(previous.subscription) !== sub.id &&
+              idOf(previous.released_subscription) !== sub.id)
+          )
+            throw Error(
+              "The existing payment schedule changed and needs review.",
+            );
+          d = {
+            ...d,
+            finishedOriginalScheduleId: d.originalScheduleId,
+            originalScheduleId: null,
+            originalSchedule: undefined,
+          };
+          await patchChange(db, id, { change_details: d });
+        }
         if (
           !d.originalScheduleId &&
           d.scheduleId &&
@@ -684,7 +782,17 @@ export async function processScheduleChange(db: DB, id: string) {
           { ...options, idempotencyKey: `schedule-change:${id}:configure` },
         );
         d = { ...d, configured: true };
-        await patchChange(db, id, { change_details: d, status: "scheduled" });
+        await patchChange(db, id, {
+          change_details: d,
+          status: d.attendanceOnAcceptance ? "processing" : "scheduled",
+        });
+      }
+      if (d.attendanceOnAcceptance && !d.attendanceAppliedAt) {
+        d = await scheduleRPC<ChangeDetails>(
+          db,
+          "apply_transition_attendance",
+          { p_id: id },
+        );
       }
       if (Date.parse(c.effective_at) <= Date.now()) {
         sub = await stripe.subscriptions.retrieve(sub.id, undefined, options);
@@ -702,6 +810,10 @@ export async function processScheduleChange(db: DB, id: string) {
           p_verified_price: d.newPriceId,
         });
       } else await patchChange(db, id, { status: "scheduled" });
+    } else if (d.attendanceOnAcceptance) {
+      d = await scheduleRPC<ChangeDetails>(db, "apply_transition_attendance", {
+        p_id: id,
+      });
     } else if (Date.parse(c.effective_at) <= Date.now())
       await scheduleRPC(db, "apply_schedule_change", { p_id: id });
     else await patchChange(db, id, { status: "scheduled" });
@@ -718,7 +830,13 @@ export async function processScheduleChange(db: DB, id: string) {
         message,
       );
     await patchChange(db, id, {
-      ...(review ? { status: "review" } : {}),
+      ...(review
+        ? { status: "review" }
+        : d.attendanceOnAcceptance &&
+            !d.attendanceAppliedAt &&
+            c.status !== "cancelling"
+          ? { status: "processing" }
+          : {}),
       change_details: { ...d, error: message },
       lease_until: review
         ? null

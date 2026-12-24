@@ -100,6 +100,33 @@ test('an unfinished request can be cancelled safely while a received payment can
  await assert.rejects(paid.server.cancelMonthTuitionChange(paid.db,paidOp),/payment was received/);assert.equal(paid.calls.some(c=>c[0]==='void'),false);
 });
 
+test('cancelling an abandoned reduction leaves the original bill, tuition agreement and subscription untouched',async()=>{
+ const h=harness({paid:0,total:10000,remaining:10000}),op=await h.prepare(5000);
+ const invoice=structuredClone(h.invoice),terms=structuredClone(h.terms);
+ assert.equal(await h.server.cancelMonthTuitionChange(h.db,op,'admin'),'cancelled');
+ assert.deepEqual(h.invoice,invoice);assert.deepEqual(h.terms,terms);
+ assert.equal(h.calls.some(c=>['credit','invoice','item','void','delete','expire'].includes(c[0])),false);
+ assert.equal(h.writes.at(-1).tuition_change.cancelledBy,'admin');
+ assert.equal(h.writes.at(-1).status,'cancelled');
+});
+
+test('cancellation preserves a credit already issued before recording failed',async()=>{
+ const h=harness({paid:0,total:10000,remaining:10000}),op=await h.prepare(5000);
+ await h.server.applyMonthTuitionChange(h.db,op);
+ assert.equal(await h.server.cancelMonthTuitionChange(h.db,op),'cancelled');
+ assert.equal(h.invoice.amount_remaining,5000);assert.equal(h.invoice.pre_payment_credit_notes_amount,5000);
+ assert.equal(h.calls.filter(c=>c[0]==='credit').length,1);
+ assert.equal(h.calls.some(c=>['void','delete','invoice'].includes(c[0])),false);
+});
+
+test('a failed cancellation releases its lease but does not mark the change cancelled',async()=>{
+ const h=harness(),op=await h.prepare(10000);
+ h.stripe.invoices.list=async()=>{throw Error('Stripe temporarily unavailable')};
+ await assert.rejects(h.server.cancelMonthTuitionChange(h.db,op),/temporarily unavailable/);
+ assert.deepEqual(structuredClone(h.writes.at(-1)),{lease_until:null});
+ assert.equal(h.writes.some(w=>w.status==='cancelled'),false);
+});
+
 const cancelledAttempt=()=>({subscription:{id:'old',status:'canceled',start_date:start,ended_at:start+3*86400,metadata:{program_id:'class',student_profile_id:'child'}},invoices:[{id:'void_old',status:'void',total:10000,amount_paid:0,amount_remaining:10000,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0}]});
 test('a cancelled replacement with only void unpaid invoices does not block the real December tuition top-up',async()=>{
  const h=harness({paid:13984,total:13984,earlier:cancelledAttempt(),currentStart:start+10*86400});

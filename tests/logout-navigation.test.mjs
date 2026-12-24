@@ -13,12 +13,13 @@ for (const [file, component] of [
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   for (const hostname of ['localhost', 'assiddiq.madrasa.ca']) {
-    test(`${component}: a signed-out history entry returns to guest Classes on ${hostname}`, async () => {
+   for(const actionLink of component==='PortalRouteGuard'?[false,true]:[false]) {
+    test(`${component}: signed-out ${actionLink?'schedule confirmation preserves sign-in return':'history returns to guest Classes'} on ${hostname}`, async () => {
       const effects = []; const destinations = []; const rendered = [];
       const exports = {};
       const empty = () => null;
       vm.runInNewContext(code, {
-        exports, window: { location: { hostname } }, setTimeout, clearTimeout,
+        exports, window: { location: { hostname, pathname: actionLink ? '/portal/schedule-changes/00000000-0000-0000-0000-000000000001' : '/portal/classes' } }, setTimeout, clearTimeout,
         require: name => {
           if (name === 'react') return { useEffect: effect => effects.push(effect), useState: initial => [initial, () => {}] };
           if (name === 'react/jsx-runtime') return { jsx: (type, props) => { rendered.push(type); return { type, props }; } };
@@ -38,8 +39,10 @@ for (const [file, component] of [
       assert.notEqual(screen.props.children, privateContent);
       const cleanups = effects.map(effect => effect());
       await new Promise(resolve => setImmediate(resolve));
-      assert.deepEqual(destinations, [hostname === 'localhost' ? '/m/assiddiq/programs' : '/programs']);
+      const target=actionLink?`/m/assiddiq/login?returnTo=${encodeURIComponent('/m/assiddiq/portal/schedule-changes/00000000-0000-0000-0000-000000000001')}`:'/m/assiddiq/programs';
+      assert.deepEqual(destinations,[hostname==='localhost'?target:target.replace('/m/assiddiq','')]);
       cleanups.forEach(cleanup => cleanup?.());
     });
+   }
   }
 }

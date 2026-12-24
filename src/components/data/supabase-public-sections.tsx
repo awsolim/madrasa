@@ -1,6 +1,8 @@
 
 
 "use client";
+import { HelpContactDialog } from "@/components/help/help-contact-dialog";
+import { admissionTracks } from "@/lib/programs/section-transition";
 import { openingTuitionPlan, parseOpeningTuition, openingTuitionAgreement, type OpeningTuition } from "@/lib/finance/opening-tuition";
 import { EndEnrollmentDialog } from "@/components/data/end-enrollment-dialog";
 import { AdminNotifications } from "@/components/data/admin-notifications";
@@ -583,7 +585,7 @@ async function fetchProgramDetailSnapshot(
     contentSections: snapshot.contentSections ?? [],
     faqs: snapshot.faqs ?? [],
     mediaItems: snapshot.mediaItems ?? [],
-    tracks: snapshot.tracks ?? [],
+    tracks: snapshot.program ? admissionTracks(snapshot.program, snapshot.tracks ?? []) : snapshot.tracks ?? [],
     accountType: snapshot.accountType ?? null,
     childStatuses: snapshot.childStatuses ?? {},
     requestStatus: snapshot.requestStatus ?? null,
@@ -1104,7 +1106,7 @@ async function fetchProgramApplyDetail(slug: string, programId: string, userId: 
   return {
     mosque: snapshot.mosque ?? null,
     program: snapshot.program ?? null,
-    tracks: snapshot.tracks ?? [],
+    tracks: snapshot.program ? admissionTracks(snapshot.program, snapshot.tracks ?? []) : snapshot.tracks ?? [],
     enrolledCountByTrackId: snapshot.enrolledCountByTrackId ?? {},
     accountType: snapshot.accountType ?? null,
     selfProfile: snapshot.selfProfile ?? null,
@@ -2555,9 +2557,6 @@ export function PortalAccountData({ slug }: { slug: string }) {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reportProblemModalOpen, setReportProblemModalOpen] = useState(false);
-  const [reportProblemMessage, setReportProblemMessage] = useState("");
-  const [reportProblemBusy, setReportProblemBusy] = useState(false);
-  const [reportProblemError, setReportProblemError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   async function loadBillingPayments() {
@@ -2740,46 +2739,6 @@ export function PortalAccountData({ slug }: { slug: string }) {
     setDeleteBusy(false);
     void performClientLogout(slug).catch((error) => setToast({ tone: "error", message: friendlyErrorMessage(error, "Could not finish signing out. Please try again.") }));
   }
-
-  async function handleReportProblem() {
-    const message = reportProblemMessage.trim();
-    if (!message) {
-      setReportProblemError("Please describe what happened.");
-      return;
-    }
-    setReportProblemBusy(true);
-    setReportProblemError(null);
-    const supabase = createSupabaseBrowserClient();
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session?.access_token) {
-      setReportProblemError("Please sign in again before sending a report.");
-      setReportProblemBusy(false);
-      return;
-    }
-
-    try {
-      const response = await fetch("/api/account/report-problem", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ message, url: window.location.href }),
-        signal: AbortSignal.timeout(15000),
-      });
-      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || !result.ok) {
-        setReportProblemError(result.error ?? "Report could not be sent.");
-        return;
-      }
-      setReportProblemModalOpen(false);
-      setToast({ tone: "success", message: "Thanks — your report was sent." });
-    } catch {
-      setReportProblemError("Report could not be sent. Check your connection and try again.");
-    } finally {
-      setReportProblemBusy(false);
-    }
-  }
-
 
   function openPanel(panel: AccountPanel) {
     setHasPanelNavigated(true);
@@ -3062,10 +3021,8 @@ export function PortalAccountData({ slug }: { slug: string }) {
           <AccountMenuButton icon={<HomeScreenIcon />} label="Add App to Homescreen" onClick={() => openPanel("homescreen")} />
           <AccountMenuButton
             icon={<FlagIcon />}
-            label="Report a Problem"
+            label="Help & contact"
             onClick={() => {
-              setReportProblemMessage("");
-              setReportProblemError(null);
               setReportProblemModalOpen(true);
             }}
           />
@@ -3317,76 +3274,13 @@ export function PortalAccountData({ slug }: { slug: string }) {
           onConfirm={handleDeleteAccount}
         />
       ) : null}
-      {reportProblemModalOpen ? (
-        <ReportProblemModal
-          message={reportProblemMessage}
-          onMessageChange={setReportProblemMessage}
-          busy={reportProblemBusy}
-          error={reportProblemError}
-          onCancel={() => {
-            if (!reportProblemBusy) setReportProblemModalOpen(false);
-          }}
-          onConfirm={handleReportProblem}
-        />
-      ) : null}
+      {reportProblemModalOpen ? <HelpContactDialog onClose={() => setReportProblemModalOpen(false)} /> : null}
     </section>
   );
 }
 
 function isAccountPanel(value: string): value is AccountPanel {
   return value === "menu" || value === "settings" || value === "family" || value === "billing" || value === "notifications" || value === "security" || value === "homescreen" || value === "photo";
-}
-
-function ReportProblemModal({
-  message,
-  onMessageChange,
-  busy,
-  error,
-  onCancel,
-  onConfirm,
-}: {
-  message: string;
-  onMessageChange: (value: string) => void;
-  busy: boolean;
-  error: string | null;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  useModalFocusTrap(containerRef, true, onCancel);
-  useHideMobileChromeWhileMounted();
-
-  return createPortal(
-    <div className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-[#26323A]/35 px-5 backdrop-blur-sm">
-      <div ref={containerRef} role="dialog" aria-modal="true" tabIndex={-1} className="w-full max-w-sm rounded-[28px] bg-white p-6 text-[#26323A] shadow-[0_24px_60px_rgba(38,50,58,0.22)] outline-none">
-        <h2 className="text-xl font-semibold">Report a problem</h2>
-        <p className="mt-2 text-sm leading-6 text-[#6B747B]">Tell us what happened. We&apos;ll get your account and current page automatically.</p>
-        <textarea
-          value={message}
-          onChange={(event) => onMessageChange(event.target.value)}
-          disabled={busy}
-          rows={5}
-          placeholder="What went wrong?"
-          className="mt-4 w-full rounded-[14px] border border-[#D6DCE0] px-3 py-2 text-sm text-[#26323A] outline-none focus:border-[#26323A] disabled:opacity-60"
-        />
-        {error ? <p className="mt-3 text-sm font-medium text-[#C83F31]">{error}</p> : null}
-        <div className="mt-6 grid gap-2">
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={busy || !message.trim()}
-            className="min-h-11 rounded-[8px] bg-[#26323A] px-4 text-sm font-semibold text-white disabled:opacity-60"
-          >
-            {busy ? "Sending..." : "Send report"}
-          </button>
-          <button type="button" onClick={onCancel} disabled={busy} className="min-h-11 rounded-[8px] bg-[#EEF3F5] px-4 text-sm font-semibold text-[#52616A] disabled:opacity-60">
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
 }
 
 function ConfirmDeleteAccountModal({
@@ -10776,7 +10670,7 @@ function TeacherClassCard({
           {!isDirector && !archived ? <TeacherActionButton icon={<XIcon />} label="Resign from Class" onClick={() => setResignOpen(true)} /> : null}
         </div>
       </div>
-      {lifecycleOpen ? <ClassLifecycleDialog programId={program.id} onClose={() => setLifecycleOpen(false)} onUpdated={() => {
+      {lifecycleOpen ? <ClassLifecycleDialog programId={program.id} applicationsHref={`${classBasePath}/${program.id}/applications`} onClose={() => setLifecycleOpen(false)} onUpdated={() => {
         invalidateQueryPrefix("teacher-programs:");
         invalidateQueryPrefix("admin-programs:");
         invalidatePrivateSnapshots("");

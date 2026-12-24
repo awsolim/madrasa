@@ -7,6 +7,7 @@ import { billingMonth, billingMonthBounds } from "@/lib/finance/billing-month";
 import { loadPaymentStanding } from "@/lib/finance/payment-standing";
 import { invoiceBillingCoverage } from "@/lib/finance/invoice-coverage";
 import { paymentHistoryBill, paymentHistoryDetails } from "@/lib/finance/payment-history-server";
+import { admissionTracks } from "./section-transition";
 type DB = SupabaseClient<Database>;
 export type ReturnTerms = Database["public"]["Tables"]["program_payment_terms"]["Row"] & { returning_enrollment_id?: string | null; return_context?: unknown };
 class PendingReturnTuitionError extends Error {
@@ -92,7 +93,7 @@ export async function returnInvitationPreview(db: DB, programId: string, student
     db.from("enrollments").select("*").eq("program_id", programId).eq("student_profile_id", studentId).single(),
     db.from("enrollment_requests").select("*").eq("program_id", programId).eq("student_profile_id", studentId).maybeSingle(),
     db.from("profiles").select("id,full_name,account_type").eq("id", studentId).single(),
-    db.from("program_tracks").select("id,name,capacity").eq("program_id", programId).order("name"),
+    db.from("program_tracks").select("id,name,capacity,is_active").eq("program_id", programId).order("name"),
   ]);
   if ([program,enrollment,request,student,tracks].some(r => r.error) || !program.data || !enrollment.data || !student.data || !tracks.data) throw new Error("Return details could not be loaded.");
   const p = program.data;
@@ -112,7 +113,7 @@ export async function returnInvitationPreview(db: DB, programId: string, student
   const monthlyCents = request.data?.approved_price_monthly_cents || p.price_monthly_cents || 0;
   const view = { enrollmentId: enrollment.data.id, requestId: request.data?.id ?? null, expectedTermsId: request.data?.payment_terms_id ?? null,
     studentName: student.data.full_name || "Student", parentId, month, timeZone, monthlyCents, isPaid: p.is_paid,
-    supportedMonthly: p.monthly_billing_anchor === "first_of_month" && p.offers_monthly_payment !== false, tracks: tracks.data, coverage, balanceCents, context };
+    supportedMonthly: p.monthly_billing_anchor === "first_of_month" && p.offers_monthly_payment !== false, tracks: admissionTracks(p, tracks.data), coverage, balanceCents, context };
   const fingerprint = createHash("sha256").update(JSON.stringify([view, enrollment.data.status, request.data?.status, p.updated_at])).digest("hex");
   return { ...view, fingerprint, program: p, enrollmentRequest: request.data };
 }

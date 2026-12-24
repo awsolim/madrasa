@@ -1,3 +1,5 @@
+import { sectionPolicy } from "./helpers/section-transition.mjs";
+import { helpContact } from "./helpers/help-contact.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -21,6 +23,8 @@ function fixture({
   user = teacher,
   priceEditable = true,
   prior = false,
+  transition = false,
+  immediate = false,
 } = {}) {
   const calls = [];
   let stored = prior
@@ -38,6 +42,7 @@ function fixture({
           toNames: ["Saturday"],
           oldAmountCents: 10000,
           amountCents: 12000,
+          ...(immediate ? {attendanceOnAcceptance:true,transitionDeadlineMonth:'2099-02',timeZone:'UTC',priceChanged:true,renewalAt:new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()+1,1,9)).toISOString()} : {}),
         },
         effective_at: new Date(Date.now() + 86400000).toISOString(),
       }
@@ -49,6 +54,7 @@ function fixture({
       is_paid: true,
       track_selection_mode: "exact",
       track_selection_count: 1,
+      ...(transition ? {required_program_track_id:id(7),track_transition_month:"2099-02"} : {}),
     },
     enrollment: { id: id(6) },
     tracks: [{ id: id(7), is_active: true, name: "Saturday" }],
@@ -62,7 +68,7 @@ function fixture({
       fromNames: ["Both"],
       oldAmountCents: 10000,
       paymentType: "monthly",
-      renewalAt: new Date(Date.now() + 86400000).toISOString(),
+      renewalAt: transition ? new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()+1,1,9)).toISOString() : new Date(Date.now() + 86400000).toISOString(),
       timeZone: "UTC",
     },
     priceEditable,
@@ -95,13 +101,13 @@ function fixture({
       },
       async single() {
         return {
-          data: table === "programs" ? { is_paid: true } : stored,
+          data: table === "programs" ? { is_paid: true, mosque_id:'masjid' } : stored,
           error: null,
         };
       },
       async maybeSingle() {
         return {
-          data: table === "program_track_switch_requests" ? stored : null,
+          data: table === "program_track_switch_requests" ? stored : table === 'parent_child_links' ? {id:'verified-link'} : null,
           error: null,
         };
       },
@@ -118,6 +124,7 @@ function fixture({
     JSON,
     Error,
     require: (n) => {
+      if(n.endsWith('/help/contact'))return helpContact;
       if (n.endsWith("/supabase/service"))
         return { createSupabaseServiceClient: () => db };
       if (n.endsWith("/programs/auth"))
@@ -142,6 +149,7 @@ function fixture({
           },
           scheduleRPC: async (_db, name, args) => {
             calls.push([name, args]);
+            if(name==='immediate_transition_ready')return 1;
             if (name === "save_reviewed_schedule_change") {
               stored = {
                 id: op,
@@ -162,6 +170,7 @@ function fixture({
           processScheduleChange: async () => calls.push(["process"]),
           notifyScheduleChange: async () => calls.push(["notify"]),
         };
+      if(n.endsWith("/section-transition")) return sectionPolicy;
       if (n.endsWith("/schedule-change-policy"))
         return {
           liveScheduleChangeStates: ["awaiting_acceptance"],
@@ -207,6 +216,15 @@ test("teacher and finance permissions are both checked before reading schedule o
       false,
     );
   }
+});
+test('a family must review the current next-month billing quote before immediate attendance can be accepted',async()=>{
+ const stale=fixture({prior:true,immediate:true,user:parent});
+ assert.equal((await stale.run({action:'accept',billingStartsAt:'2099-01-01T09:00:00Z'})).status,409);
+ assert.equal(stale.calls.some(c=>c[0]==='accept_immediate_transition'),false);
+ const h=fixture({prior:true,immediate:true,user:parent}),quoted=new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()+1,1,9)).toISOString();
+ assert.equal((await h.run({action:'accept',billingStartsAt:quoted})).status,200);
+ assert.equal(h.calls.find(c=>c[0]==='accept_immediate_transition')[1].p_billing_at,quoted);
+ assert.equal(h.calls.some(c=>c[0]==='respond_schedule_change'),false);
 });
 test("a price increase creates a family proposal and never schedules Stripe before acceptance", async () => {
   const h = fixture();
@@ -262,4 +280,8 @@ test("an unrelated account cannot accept someone else proposal", async () => {
     h.calls.some((c) => c[0] === "respond_schedule_change"),
     false,
   );
+});
+
+test('a required schedule transition requires acceptance even when tuition stays unchanged or decreases',async()=>{
+ for(const amount of [10000,6000]) {const h=fixture({transition:true});assert.equal((await h.run({amountCents:amount})).status,200);const args=h.calls.find(c=>c[0]==='save_reviewed_schedule_change')[1];assert.equal(args.p_details.requiresAcceptance,true);assert.equal(args.p_details.transitionDeadlineMonth,'2099-02');assert.equal(h.calls.some(c=>c[0]==='process'),false);assert.equal(args.p_details.attendanceOnAcceptance,true);assert.equal(args.p_details.acceptBefore,'2099-02-01T00:00:00.000Z');}
 });

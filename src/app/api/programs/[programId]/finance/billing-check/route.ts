@@ -57,7 +57,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pro
         let check: BillingCheck;
         try {
           if (shouldUseStripeConnect() && !row.stripe_account_id) throw new Error("Missing merchant account for historical subscription.");
-          check = await checkStripeBilling(stripe!, row.stripe_subscription_id!, shouldUseStripeConnect() && row.stripe_account_id ? { stripeAccount: row.stripe_account_id } : undefined, deadline, body.month && !formerIds.has(row.student_profile_id!) ? { value: body.month as string, timeZone } : undefined, undefined, adjustments);
+          const studentAdjustments = adjustments.filter(adjustment => adjustment.program_id === programId && adjustment.student_profile_id === row.student_profile_id);
+          check = await checkStripeBilling(stripe!, row.stripe_subscription_id!, shouldUseStripeConnect() && row.stripe_account_id ? { stripeAccount: row.stripe_account_id } : undefined, deadline, body.month && !formerIds.has(row.student_profile_id!) ? { value: body.month as string, timeZone } : undefined, undefined, studentAdjustments);
         } catch {
           check = { group: "review", label: "Could not verify", explanation: "Stripe could not be checked. Refresh before treating this student as in order.", bills: [], checkedAt: new Date().toISOString() };
         }

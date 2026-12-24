@@ -18,8 +18,16 @@ import {
   useWorkspaceRouter,
 } from "@/components/layout/workspace-navigation";
 import { previousNavigationOrigin } from "@/lib/navigation-origin";
+import { HelpContactDialog } from "@/components/help/help-contact-dialog";
 
 type Change = {
+  attendanceOnAcceptance?: boolean;
+  attendanceAppliedAt?: string | null;
+  billingStartsAt?: string;
+  transitionMonth?: string | null;
+  transitionDeadlineMonth?: string | null;
+  acceptBefore?: string | null;
+  contact?: { email: string; phone: string; phoneLabel: string } | null;
   id: string;
   status: string;
   programId: string;
@@ -37,6 +45,9 @@ type Change = {
   error: string | null;
 };
 type Preview = {
+  transitionMonth?: string | null;
+  transitionPriceCents?: number | null;
+  billingStartsAt?: string;
   enrollmentId: string;
   tracks: { id: string; name: string }[];
   currentTracks: string[];
@@ -158,7 +169,9 @@ function Comparison({ change: c }: { change: Change }) {
               : "Payment"}
         </dt>
         <dd className="mt-1 font-semibold">
-          {c.priceChanged ? (
+          {["cancelled", "declined"].includes(c.status) ? (
+            `${money(c.oldAmountCents)} · unchanged`
+          ) : c.priceChanged ? (
             <>
               <span className="font-normal text-[#657178]">
                 {money(c.oldAmountCents)} →{" "}
@@ -171,11 +184,31 @@ function Comparison({ change: c }: { change: Change }) {
         </dd>
       </div>
       <div>
-        <dt className="text-[#657178]">Starts</dt>
+        <dt className="text-[#657178]">
+          {c.attendanceOnAcceptance ? "Attendance" : "Starts"}
+        </dt>
         <dd className="mt-1 font-semibold">
-          {date(c.effectiveAt, c.timeZone)}
+          {c.attendanceOnAcceptance
+            ? c.attendanceAppliedAt
+              ? `Active since ${date(c.attendanceAppliedAt, c.timeZone)}`
+              : c.status === "awaiting_acceptance"
+                ? "Immediately on confirmation"
+                : ["processing", "review", "scheduled"].includes(c.status)
+                  ? "Confirmation is being completed"
+                  : "Unchanged"
+            : date(c.effectiveAt, c.timeZone)}
         </dd>
       </div>
+      {c.attendanceOnAcceptance &&
+      c.priceChanged &&
+      !["cancelled", "declined"].includes(c.status) ? (
+        <div>
+          <dt className="text-[#657178]">New monthly price starts</dt>
+          <dd className="mt-1 font-semibold">
+            {date(c.billingStartsAt || c.effectiveAt, c.timeZone)}
+          </dd>
+        </div>
+      ) : null}
       <div>
         <dt className="text-[#657178]">Due now</dt>
         <dd className="mt-1 font-semibold">$0.00</dd>
@@ -229,8 +262,19 @@ export function ScheduleChangeDialog({
         if (r.pending) setPending(r.pending);
         if (r.preview) {
           setPreview(r.preview);
-          setTracks(initialTrackIds || r.preview.currentTracks);
-          setAmount((r.preview.amountCents / 100).toFixed(2));
+          setTracks(
+            initialTrackIds ||
+              (r.preview.transitionMonth
+                ? r.preview.tracks.map((t) => t.id)
+                : r.preview.currentTracks),
+          );
+          setAmount(
+            (
+              (r.preview.transitionMonth && r.preview.priceEditable
+                ? (r.preview.transitionPriceCents ?? r.preview.amountCents)
+                : r.preview.amountCents) / 100
+            ).toFixed(2),
+          );
         }
       })
       .catch((e) => {
@@ -251,7 +295,9 @@ export function ScheduleChangeDialog({
     cents >= 0 &&
     cents <= 1_000_000 &&
     (!priceChanged || (preview.priceEditable && cents >= 50)) &&
-    (priceChanged || effective === "now" || Boolean(when));
+    (preview.transitionMonth
+      ? Boolean(preview.billingStartsAt)
+      : priceChanged || effective === "now" || Boolean(when));
   async function save() {
     if (!preview || !valid || busy) return;
     setBusy(true);
@@ -271,11 +317,13 @@ export function ScheduleChangeDialog({
         snapshot: preview.snapshot,
         trackIds: tracks,
         amountCents: cents,
-        effectiveAt: priceChanged
-          ? preview.renewalAt
-          : effective === "now"
-            ? "now"
-            : new Date(when).toISOString(),
+        effectiveAt: preview.transitionMonth
+          ? preview.billingStartsAt
+          : priceChanged
+            ? preview.renewalAt
+            : effective === "now"
+              ? "now"
+              : new Date(when).toISOString(),
       });
       setPending(r.change);
       setSaved(true);
@@ -327,7 +375,8 @@ export function ScheduleChangeDialog({
             <>
               <p role="status" className="font-semibold text-[#17624F]">
                 {pending.status === "awaiting_acceptance" &&
-                Date.parse(pending.effectiveAt) <= openedAt
+                Date.parse(pending.acceptBefore || pending.effectiveAt) <=
+                  openedAt
                   ? "Start date passed — review needed"
                   : statusLabel[pending.status] || pending.status}
               </p>
@@ -341,6 +390,12 @@ export function ScheduleChangeDialog({
                 >
                   Recheck change
                 </button>
+              ) : null}
+              {pending.attendanceAppliedAt ? (
+                <p className="text-sm text-[#657178]">
+                  Both-day attendance is already active. Cancelling here only
+                  cancels the future price change.
+                </p>
               ) : null}
               {pending.error ? (
                 <p className="text-sm text-[#9A4F25]">
@@ -360,7 +415,11 @@ export function ScheduleChangeDialog({
                   onClick={() => void cancel()}
                   className={`${button} border border-[#D2B5AA] text-[#9A4F25]`}
                 >
-                  {busy ? "Cancelling…" : "Cancel proposed change"}
+                  {busy
+                    ? "Cancelling…"
+                    : pending.attendanceAppliedAt
+                      ? "Cancel future price change"
+                      : "Cancel proposed change"}
                 </button>
               ) : null}
             </>
@@ -409,7 +468,25 @@ export function ScheduleChangeDialog({
                   pricing changes need a separate payment review.
                 </p>
               ) : null}
-              {priceChanged ? (
+              {preview.transitionMonth ? (
+                <div className="space-y-2 text-sm">
+                  <p>
+                    <strong>Attendance:</strong> Both days, immediately on
+                    confirmation.
+                  </p>
+                  <p>
+                    <strong>New tuition:</strong> The next first of the month
+                    after confirmation.
+                  </p>
+                  <p className="text-xs text-[#657178]">
+                    If confirmed now:{" "}
+                    {preview.billingStartsAt
+                      ? date(preview.billingStartsAt, preview.timeZone)
+                      : "Needs review"}
+                    . No additional charge for the current month.
+                  </p>
+                </div>
+              ) : priceChanged ? (
                 <p className="text-sm">
                   Starts at renewal:{" "}
                   <strong>
@@ -445,7 +522,7 @@ export function ScheduleChangeDialog({
               )}
               {review ? (
                 <p className="border-l-2 border-[#17624F] pl-3 text-sm">
-                  {cents > preview.amountCents
+                  {preview.transitionMonth || cents > preview.amountCents
                     ? "The family must accept before anything changes."
                     : "The family will be notified."}{" "}
                   {priceChanged
@@ -499,7 +576,7 @@ export function ScheduleChangeDialog({
               {busy
                 ? "Saving…"
                 : review
-                  ? cents > preview.amountCents
+                  ? preview.transitionMonth || cents > preview.amountCents
                     ? "Send for acceptance"
                     : "Confirm change"
                   : "Review"}
@@ -521,6 +598,7 @@ export function FamilyScheduleChange({
 }) {
   const router = useWorkspaceRouter(),
     pathname = useWorkspacePathname();
+  const [helpOpen, setHelpOpen] = useState(false);
   const [change, setChange] = useState<Change | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
@@ -548,6 +626,7 @@ export function FamilyScheduleChange({
         action,
         id: changeId,
         slug,
+        billingStartsAt: change?.billingStartsAt,
       });
       setChange(r.change);
       changed();
@@ -574,34 +653,80 @@ export function FamilyScheduleChange({
       >
         ‹ Back
       </button>
-      <h1 className="text-2xl font-semibold">Schedule change</h1>
+      <h1 className="text-2xl font-semibold">
+        {change?.transitionMonth
+          ? "Confirm your new schedule"
+          : "Schedule change"}
+      </h1>
       {change ? (
         <>
           <div>
             <h2 className="text-lg font-semibold">{change.studentName}</h2>
             <p className="text-sm text-[#657178]">{change.programTitle}</p>
           </div>
+          {change.transitionMonth ? (
+            <p className="text-sm leading-6 text-[#52616A]">
+              Attending the full weekly schedule supports steady progress and
+              helps the teaching team keep the whole class moving together. All
+              continuing students must follow this schedule from{" "}
+              {new Date(
+                `${change.transitionDeadlineMonth || change.transitionMonth}-01T12:00:00Z`,
+              ).toLocaleDateString("en-CA", {
+                timeZone: "UTC",
+                month: "long",
+                day: "numeric",
+                year: "numeric",
+              })}
+              .
+            </p>
+          ) : null}
           <Comparison change={change} />
+          {change.status === "awaiting_acceptance" &&
+          change.transitionMonth &&
+          change.acceptBefore ? (
+            <p className="text-sm font-medium">
+              Please respond before{" "}
+              {new Date(change.acceptBefore).toLocaleDateString("en-CA", {
+                timeZone: change.timeZone,
+                month: "long",
+                day: "numeric",
+              })}
+              .
+            </p>
+          ) : null}
           <p role="status" className="font-semibold text-[#17624F]">
             {change.status === "awaiting_acceptance" &&
-            Date.parse(change.effectiveAt) <= openedAt
+            Date.parse(change.acceptBefore || change.effectiveAt) <= openedAt
               ? "Start date passed — contact the teacher"
-              : statusLabel[change.status] || change.status}
+              : change.attendanceAppliedAt && change.status === "scheduled"
+                ? "Both-day attendance active · new price scheduled"
+                : statusLabel[change.status] || change.status}
           </p>
           {change.status === "awaiting_acceptance" ? (
             <>
               <p className="text-sm text-[#657178]">
-                Your current schedule and price stay unchanged until this is
-                confirmed. Existing unpaid bills remain due.
+                {change.attendanceOnAcceptance
+                  ? "Confirming commits you to both days immediately. Your current-month payment stays unchanged; the new price starts on the date shown above."
+                  : "Your current schedule and price stay unchanged until the displayed start date."}{" "}
+                Confirming does not charge you now. Existing unpaid bills remain
+                due.
               </p>
               <div className="flex gap-3">
                 <button
                   type="button"
-                  disabled={busy || Date.parse(change.effectiveAt) <= openedAt}
+                  disabled={
+                    busy ||
+                    Date.parse(change.acceptBefore || change.effectiveAt) <=
+                      openedAt
+                  }
                   onClick={() => void respond("accept")}
                   className={`${button} bg-[#17624F] text-white`}
                 >
-                  {busy ? "Saving…" : "Accept change"}
+                  {busy
+                    ? "Saving…"
+                    : change.transitionMonth
+                      ? "Confirm and continue"
+                      : "Accept change"}
                 </button>
                 <button
                   type="button"
@@ -609,10 +734,41 @@ export function FamilyScheduleChange({
                   onClick={() => void respond("decline")}
                   className={`${button} border border-[#BCC9C2]`}
                 >
-                  Decline
+                  {change.transitionMonth ? "I won’t continue" : "Decline"}
                 </button>
               </div>
             </>
+          ) : null}
+          {change.status === "cancelled" && change.attendanceAppliedAt ? (
+            <p className="text-sm text-[#52616A]">
+              The future price change was cancelled. Both-day attendance remains
+              active; contact the class team about tuition.
+            </p>
+          ) : null}
+          {change.status === "declined" && change.transitionMonth ? (
+            <p className="text-sm leading-6 text-[#52616A]">
+              Your decision has been recorded. Contact the class team to confirm
+              your last class and final billing.
+            </p>
+          ) : null}
+          {change.contact ? (
+            <div className="border-t border-[#DDE5E0] pt-4 text-sm">
+              <p className="font-semibold">Questions about this change?</p>
+              <p className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                <a
+                  href={`mailto:${change.contact.email}?subject=${encodeURIComponent(change.programTitle + " · " + change.studentName)}`}
+                  className="text-[#17624F] underline underline-offset-2"
+                >
+                  Email the class team
+                </a>
+                <a
+                  href={`tel:${change.contact.phone}`}
+                  className="text-[#17624F] underline underline-offset-2"
+                >
+                  {change.contact.phoneLabel}
+                </a>
+              </p>
+            </div>
           ) : null}
         </>
       ) : !error ? (
@@ -625,9 +781,42 @@ export function FamilyScheduleChange({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="text-sm text-[#9A4F25]">
-          {error}
-        </p>
+        <div>
+          <p role="alert" className="text-sm text-[#9A4F25]">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="press-feedback mt-2 min-h-11 rounded-md text-sm font-semibold text-[#17624F] underline underline-offset-2"
+          >
+            Report a problem
+          </button>
+        </div>
+      ) : null}
+      {error ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            void scheduleChangeRequest<{ change: Change }>(
+              `?id=${changeId}&slug=${encodeURIComponent(slug)}`,
+            )
+              .then((r) => setChange(r.change))
+              .catch((e) => setError(e.message));
+          }}
+          className={`${button} border border-[#BCC9C2]`}
+        >
+          Reload terms
+        </button>
+      ) : null}
+      {helpOpen ? (
+        <HelpContactDialog
+          initialCategory="problem"
+          reference={`schedule:${changeId}`}
+          onClose={() => setHelpOpen(false)}
+        />
       ) : null}
     </section>
   );

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { reportClientError } from "@/lib/monitoring/report-client-error";
+import { HelpContactDialog } from "@/components/help/help-contact-dialog";
 
 export function RouteErrorState({
   error,
@@ -12,6 +13,7 @@ export function RouteErrorState({
   onRetry: () => void;
   title?: string;
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => {
     reportClientError(error.message || "Route render error", { stack: error.stack, kind: "error-boundary" });
   }, [error]);
@@ -25,11 +27,13 @@ export function RouteErrorState({
         <button
           type="button"
           onClick={onRetry}
-          className="mt-7 inline-flex min-h-12 items-center justify-center rounded-full bg-[#26323A] px-7 text-sm font-semibold !text-white shadow-[0_12px_24px_rgba(38,50,58,0.18)]"
+          className="press-feedback mt-7 inline-flex min-h-12 items-center justify-center rounded-md bg-[#26323A] px-7 text-sm font-semibold !text-white focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           Try again
         </button>
+        <button type="button" onClick={() => setHelpOpen(true)} className="press-feedback mt-3 min-h-11 rounded-md px-4 text-sm font-semibold text-[#17624F] underline underline-offset-2">Report a problem</button>
       </div>
+      {helpOpen ? <HelpContactDialog initialCategory="problem" reference={error.digest} onClose={() => setHelpOpen(false)} /> : null}
     </section>
   );
 }

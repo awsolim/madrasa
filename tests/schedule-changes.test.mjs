@@ -1,4 +1,6 @@
 import test from "node:test";
+import { helpContact } from "./helpers/help-contact.mjs";
+import { sectionPolicy } from "./helpers/section-transition.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
@@ -105,9 +107,11 @@ function harness({
   existingFixed = false,
   cancel = false,
   failConfigureOnce = false,
+  immediate = false,
+  finishedOriginal = false,
 } = {}) {
   const id = "change",
-    at = Math.floor(Date.now() / 1000) + (nowDue ? -10 : 86400),
+    at = immediate ? Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()+1,1,9)/1000 : Math.floor(Date.now() / 1000) + (nowDue ? -10 : 86400),
     calls = [];
   const phase = {
     start_date: at - 86400,
@@ -136,6 +140,7 @@ function harness({
             recurring: { interval: "month", interval_count: 1 },
           },
           quantity: 1,
+          current_period_end: at,
         },
       ],
     },
@@ -156,8 +161,9 @@ function harness({
     paymentType: "monthly",
     priceChanged: true,
     requiresAcceptance: increase,
+    ...(immediate?{attendanceOnAcceptance:true,transitionDeadlineMonth:'2099-02',renewalAt:new Date(at*1000).toISOString()}:{}),
     stripeAccountId: null,
-    originalScheduleId: existingFixed ? "schedule" : null,
+    originalScheduleId: finishedOriginal ? 'old_schedule' : existingFixed ? "schedule" : null,
     ...(nowDue
       ? { configured: true, newPriceId: "new_price", scheduleId: "schedule" }
       : {}),
@@ -177,6 +183,7 @@ function harness({
     effective_at: new Date(at * 1000).toISOString(),
     program_id: "class",
     student_profile_id: "child",
+    decided_at: new Date().toISOString(),
   };
   let fail = failConfigureOnce;
   const stripe = {
@@ -188,7 +195,7 @@ function harness({
       },
     },
     subscriptionSchedules: {
-      retrieve: async () => schedule,
+      retrieve: async id => id==='old_schedule' ? {id,status:'completed',end_behavior:'release',subscription:finishedOriginal==='foreign'?'other_sub':'sub',released_subscription:finishedOriginal==='foreign'?'other_sub':'sub'} : schedule,
       create: async (args, opts) => {
         calls.push(["attach", args, opts]);
         sub.schedule = "schedule";
@@ -209,7 +216,7 @@ function harness({
     rpc: async (name, args) => {
       calls.push([name, args]);
       return {
-        data: name === "claim_schedule_change" ? structuredClone(row) : true,
+        data: name === "claim_schedule_change" ? structuredClone(row) : name === "immediate_transition_ready" ? 1 : name === "apply_transition_attendance" ? (row.change_details={...row.change_details,attendanceAppliedAt:new Date().toISOString()}) : true,
         error: null,
       };
     },
@@ -232,6 +239,8 @@ function harness({
     Math,
     Error,
     require: (n) => {
+      if(n.endsWith('/help/contact'))return helpContact;
+      if(n.endsWith('/section-transition'))return sectionPolicy;
       if (n === "server-only") return {};
       if (n.endsWith("/stripe/server"))
         return { getStripe: () => stripe, shouldUseStripeConnect: () => false };
@@ -266,6 +275,27 @@ test("a recurring reduction keeps the same subscription, creates no immediate in
     h.calls.some((c) => c[0] === "apply_schedule_change"),
     false,
   );
+});
+test('immediate attendance is applied after the future price is safely configured, without waiting for renewal',async()=>{
+ const h=harness({immediate:true});await h.run();
+ assert.ok(h.row.change_details.attendanceAppliedAt);assert.equal(h.row.status,'scheduled');
+ assert.ok(h.calls.findIndex(c=>c[0]==='configure')<h.calls.findIndex(c=>c[0]==='apply_transition_attendance'));
+ assert.equal(h.calls.some(c=>c[0]==='apply_schedule_change'),false);
+});
+test('a failed price setup leaves attendance untouched and the accepted transition retryable',async()=>{
+ const h=harness({immediate:true,failConfigureOnce:true});await assert.rejects(h.run(),/network/);
+ assert.equal(h.calls.some(c=>c[0]==='apply_transition_attendance'),false);assert.equal(h.row.status,'processing');
+ await h.run();assert.ok(h.row.change_details.attendanceAppliedAt);
+});
+test('a normal release of the old billing schedule does not strand a family confirming in a later month',async()=>{
+ const h=harness({immediate:true,finishedOriginal:true});await h.run();
+ assert.equal(h.row.status,'scheduled');assert.ok(h.row.change_details.attendanceAppliedAt);
+ assert.equal(h.row.change_details.finishedOriginalScheduleId,'old_schedule');assert.equal(h.row.change_details.originalScheduleId,null);
+});
+test('a released schedule from another subscription cannot be silently replaced',async()=>{
+ const h=harness({immediate:true,finishedOriginal:'foreign'});await assert.rejects(h.run(),/needs review/);
+ assert.equal(h.calls.some(c=>c[0]==='price'||c[0]==='configure'||c[0]==='apply_transition_attendance'),false);
+ assert.equal(h.row.status,'review');
 });
 test("fixed plans retain the original end date and cancellation behavior", async () => {
   const h = harness({ existingFixed: true });

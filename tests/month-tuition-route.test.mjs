@@ -50,3 +50,16 @@ test('a parent who has already paid is not sent a stale request for the old unpa
 test('operation IDs cannot be used to resume a different student or class change',async()=>{
  const h=fixture();h.records.push({id:opId,kind:'tuition',program_id:'another-class',student_profile_id:studentId,status:'processing'});assert.equal((await h.run({action:'confirm',confirmed:true,operationId:opId})).status,409);assert.equal(h.calls.some(c=>c[0]==='apply'),false);
 });
+
+test('cancelling an unfinished adjustment requires confirmation and never applies its old amount or notifies a payment request',async()=>{
+ const h=fixture();h.records.push({id:opId,kind:'tuition',program_id:'class',student_profile_id:studentId,status:'processing'});
+ assert.equal((await h.run({action:'cancel',operationId:opId})).status,400);
+ assert.equal(h.calls.some(c=>c[0]==='cancel'),false);
+ const response=await h.run({action:'cancel',confirmed:true,operationId:opId});
+ assert.equal(response.status,200);assert.equal((await response.json()).status,'cancelled');
+ assert.equal(h.calls.filter(c=>c[0]==='cancel').length,1);
+ assert.equal(h.calls.some(c=>c[0]==='apply'),false);assert.equal(h.emails.length,0);assert.equal(h.pushes.length,0);
+ const other=fixture();other.records.push({id:opId,kind:'tuition',program_id:'class',student_profile_id:parentId,status:'processing'});
+ assert.equal((await other.run({action:'cancel',confirmed:true,operationId:opId})).status,409);
+ assert.equal(other.calls.some(c=>c[0]==='cancel'),false);
+});

@@ -45,6 +45,7 @@ before(async () => {
     ),
   );
   await db.exec(await readFile(new URL('../supabase/migrations/20261220055954_reviewed_schedule_change_permissions.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../supabase/migrations/20261223063855_required_class_section_transition.sql',import.meta.url),'utf8'));
   await db.query(
     "update programs set is_paid=false,track_selection_mode='exact',track_selection_count=1 where id=$1",
     [id(101)],
@@ -83,6 +84,91 @@ async function snapshot() {
   return (await db.query("select schedule_change_snapshot($1) data", [id(502)]))
     .rows[0].data;
 }
+async function configureRequired() {
+  await db.query('select configure_section_transition($1,$2,$3,$4,$5)', [id(101),actors.admin,id(702),'2099-02',0]);
+}
+async function immediateOffer() {
+  const now=new Date(),billingAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1,9)).toISOString(),month=billingAt.slice(0,7);
+  await db.query("insert into program_payment_terms(id,mosque_id,program_id,enrollment_request_id,student_profile_id,parent_profile_id,payment_type,amount_cents,currency,status,stripe_subscription_id) values($1,$2,$3,$4,$5,$6,'monthly',5000,'cad','active','sub_immediate')",[id(9860),id(100),id(101),id(602),actors.child,actors.parent]);
+  await db.query("insert into program_subscriptions(id,program_id,mosque_id,enrollment_request_id,student_profile_id,parent_profile_id,payment_terms_id,stripe_subscription_id,stripe_price_id,amount_cents,status) values($1,$2,$3,$4,$5,$6,$7,'sub_immediate','old_price',5000,'trialing')",[id(9861),id(101),id(100),id(602),actors.child,actors.parent,id(9860)]);
+  await db.query("update enrollment_requests set status='approved',admission_completed_at=now(),payment_terms_id=$1,program_track_id=$2 where id=$3",[id(9860),id(701),id(602)]);
+  await configureRequired();
+  const c=await save({accept:true,price:true,at:billingAt,details:{attendanceOnAcceptance:true,transitionMonth:month,transitionDeadlineMonth:'2099-02',acceptBefore:'2099-02-01T00:00:00Z',renewalAt:billingAt}});
+  return {c,billingAt};
+}
+test('confirmed attendance starts now while the old monthly price and receipts remain unchanged',async()=>{
+ const {c,billingAt}=await immediateOffer();
+ // Natural trial completion must not invalidate an otherwise unchanged offer.
+ await db.query("update program_subscriptions set status='active' where id=$1",[id(9861)]);
+ await db.query('select accept_immediate_transition($1,$2,$3)',[c.id,actors.parent,billingAt]);
+ await db.exec('savepoint unconfigured');
+ await assert.rejects(db.query('select apply_transition_attendance($1)',[c.id]),/future billing arrangement/);
+ await db.exec('rollback to unconfigured');
+ await db.query("update program_track_switch_requests set change_details=change_details||'{\"configured\":true,\"newPriceId\":\"new_price\",\"scheduleId\":\"schedule\"}'::jsonb where id=$1",[c.id]);
+ const result=(await db.query('select apply_transition_attendance($1) data',[c.id])).rows[0].data;
+ assert.ok(result.attendanceAppliedAt);
+ assert.equal((await db.query('select program_track_id from enrollments where id=$1',[id(502)])).rows[0].program_track_id,id(702));
+ assert.equal((await db.query('select amount_cents from program_subscriptions where id=$1',[id(9861)])).rows[0].amount_cents,5000);
+ assert.equal((await db.query('select count(*) n from program_payments')).rows[0].n,0);
+ assert.equal((await db.query('select apply_schedule_change($1) done',[c.id])).rows[0].done,false);
+ await db.query('select apply_transition_attendance($1)',[c.id]);
+ assert.equal((await db.query("select count(*) n from program_finance_audit_events where event_type='transition_attendance_started'")).rows[0].n,1);
+ const row=(await db.query('select * from program_track_switch_requests where id=$1',[c.id])).rows[0];
+ assert.equal(row.status,'scheduled');assert.equal(row.change_details.originalSnapshot.tracks[0],id(701));assert.equal(row.change_details.snapshot.tracks[0],id(702));
+ // Simulate arrival at the first-of-month renewal without changing the test clock.
+ const due=new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),1,9)).toISOString();
+ await db.query("update program_track_switch_requests set effective_at=$2,change_details=change_details||jsonb_build_object('transitionMonth',$3::text) where id=$1",[c.id,due,due.slice(0,7)]);
+ await db.query("update program_subscriptions set stripe_price_id='new_price' where id=$1",[id(9861)]);
+ assert.equal((await db.query("select apply_schedule_change($1,'new_price') done",[c.id])).rows[0].done,true);
+ assert.equal((await db.query('select amount_cents from program_subscriptions where id=$1',[id(9861)])).rows[0].amount_cents,12000);
+ assert.equal((await db.query('select amount_cents from program_payment_terms where id=$1',[id(9860)])).rows[0].amount_cents,5000);
+ assert.equal((await db.query('select count(*) n from enrollments where student_profile_id=$1',[actors.child])).rows[0].n,1);
+});
+test('immediate-transition financial and attendance helpers are never browser RPCs',async()=>{
+ const permissions=(await db.query("select has_function_privilege('authenticated','public.accept_immediate_transition(uuid,uuid,timestamptz)','execute') accept,has_function_privilege('authenticated','public.apply_transition_attendance(uuid)','execute') apply")).rows[0];
+ assert.equal(permissions.accept,false);assert.equal(permissions.apply,false);
+});
+test('immediate attendance cannot be confirmed by another parent or with a stale displayed billing date',async()=>{
+ const {c,billingAt}=await immediateOffer();await db.exec('savepoint bad_confirmation');
+ await assert.rejects(db.query('select accept_immediate_transition($1,$2,$3)',[c.id,actors.outsider,billingAt]),/addressed to you/);
+ await db.exec('rollback to bad_confirmation');
+ await assert.rejects(db.query('select accept_immediate_transition($1,$2,$3)',[c.id,actors.parent,'2099-01-01T09:00:00Z']),/billing date changed/);
+});
+test('installing dormant transition safeguards leaves existing proposal snapshots compatible',async()=>{
+  const current=await snapshot();
+  const original=(await db.query('select schedule_change_snapshot_before_required_section($1) data',[id(502)])).rows[0].data;
+  assert.deepEqual(current,original);
+});
+test('required-section setup preserves enrolled one-day students and rejects obsolete admissions',async()=>{
+  await configureRequired();
+  assert.equal((await db.query('select program_track_id from enrollment_tracks where enrollment_id=$1',[id(502)])).rows[0].program_track_id,id(701));
+  assert.equal((await db.query('select status from enrollments where id=$1',[id(502)])).rows[0].status,'active');
+  await assert.rejects(db.query("update enrollment_requests set status='approved',program_track_id=$1 where id=$2",[id(701),id(601)]),/required schedule/);
+});
+test('the database prevents skipping family consent for a same-price required-section proposal',async()=>{
+  await configureRequired();
+  await assert.rejects(save({at:new Date(Date.now()+86400000).toISOString()}),/family must accept/);
+});
+test('a declined transition preserves the schedule and setup cannot rewrite an offer awaiting response',async()=>{
+  await configureRequired();const c=await save({accept:true,at:new Date(Date.now()+86400000).toISOString()});
+  await db.exec('savepoint setup');
+  await assert.rejects(db.query('select configure_section_transition($1,$2,$3,$4,$5)',[id(101),actors.admin,id(702),'2099-03',0]),/Resolve existing/);
+  await db.exec('rollback to setup');
+  await db.query("select respond_schedule_change($1,$2,'decline')",[c.id,actors.parent]);
+  assert.equal((await db.query('select program_track_id from enrollment_tracks where enrollment_id=$1',[id(502)])).rows[0].program_track_id,id(701));
+});
+test('a stale checkout cannot reserve a place on an obsolete section',async()=>{
+  await configureRequired();
+  await assert.rejects(db.query('select check_schedule_section_space($1,$2,$3)',[id(101),actors.student,[id(701)]]),/no longer available/);
+});
+test('outstanding approvals block setup instead of leaving a payable obsolete offer',async()=>{
+  await db.query("update enrollment_requests set status='approved',program_track_id=$1 where id=$2",[id(701),id(601)]);
+  await assert.rejects(configureRequired(),/outstanding one-day approvals/);
+});
+test('an unfinished obsolete checkout blocks setup even if its application status drifted',async()=>{
+  await db.query("insert into program_payment_terms(id,mosque_id,program_id,enrollment_request_id,student_profile_id,status,payment_type,amount_cents) values($1,$2,$3,$4,$5,'checkout_pending','monthly',10000)",[id(9850),id(100),id(101),id(601),actors.student]);
+  await assert.rejects(configureRequired(),/unfinished checkout/);
+});
 async function save({
   actor = actors.admin,
   accept = false,
@@ -90,6 +176,7 @@ async function save({
   operation = id(9800),
   snap,
   price = false,
+  details = {},
 } = {}) {
   return (
     await db.query(
@@ -100,13 +187,36 @@ async function save({
         id(502),
         [id(702)],
         snap || (await snapshot()),
-        { requiresAcceptance: accept, priceChanged: price, amountCents: 12000 },
+        { requiresAcceptance: accept, priceChanged: price, amountCents: 12000, ...details },
         at,
         actors.parent,
       ],
     )
   ).rows[0].data;
 }
+test('a January start is a separately accepted agreement before the February deadline',async()=>{
+ await configureRequired();
+ const c=await save({accept:true,at:'2099-01-01T09:00:00Z',details:{transitionMonth:'2099-01',transitionDeadlineMonth:'2099-02',acceptBefore:'2099-01-01T00:00:00Z'}});
+ assert.equal(c.change_details.transitionMonth,'2099-01');
+ assert.equal((await db.query("select respond_schedule_change($1,$2,'accept') data",[c.id,actors.parent])).rows[0].data.status,'processing');
+ assert.equal((await db.query('select program_track_id from enrollment_tracks where enrollment_id=$1',[id(502)])).rows[0].program_track_id,id(701));
+});
+test('a start after February or a forged confirmation deadline cannot be saved',async()=>{
+ await configureRequired();await db.exec('savepoint bad_start');
+ await assert.rejects(save({accept:true,at:'2099-03-01T09:00:00Z',details:{transitionMonth:'2099-03',transitionDeadlineMonth:'2099-02',acceptBefore:'2099-03-01T00:00:00Z'}}),/start month/);
+ await db.exec('rollback to bad_start');
+ await assert.rejects(save({accept:true,at:'2099-01-01T09:00:00Z',details:{transitionMonth:'2099-01',transitionDeadlineMonth:'2099-02',acceptBefore:'2099-01-01T09:00:00Z'}}),/confirmation deadline/);
+});
+test('viewing a transition message does not clear its outstanding-action badge',async()=>{
+ await configureRequired();const c=await save({accept:true,at:'2099-01-01T09:00:00Z',details:{transitionMonth:'2099-01',transitionDeadlineMonth:'2099-02',acceptBefore:'2099-01-01T00:00:00Z'}});
+ await db.query("select set_config('test.user',$1,true)",[actors.parent]);
+ const counts=async()=>{await db.exec('set local role authenticated');const result=(await db.query("select get_notification_counts('masjid-100','student') data")).rows[0].data;await db.exec('set local role service_role');return result;};
+ const before=await counts();assert.equal(before.actionRequired,true);
+ await db.query("insert into teacher_notification_state(id,user_id,notification_key,seen_at) values($1,$2,$3,now())",[id(9899),actors.parent,'track-switch:'+c.id+':awaiting_acceptance']);
+ const viewed=await counts();assert.equal(viewed.actionRequired,true);assert.equal(viewed.requestCount,before.requestCount);
+ await db.query("select respond_schedule_change($1,$2,'decline')",[c.id,actors.parent]);
+ assert.equal((await counts()).requestCount,before.requestCount-1);
+});
 test("schedule-only application preserves enrollment and payment history", async () => {
   const c = await save();
   assert.equal(c.status, "processing");

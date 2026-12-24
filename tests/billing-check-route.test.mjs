@@ -8,7 +8,7 @@ import * as enrollmentStatus from '../src/lib/programs/enrollment-status.ts';
 const code = ts.transpileModule(await fs.readFile(new URL('../src/app/api/programs/[programId]/finance/billing-check/route.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-function route({ user = 'director', permitted = true, failRead = false, failStudent = false, oldSubscription = false, former = false } = {}) {
+function route({ user = 'director', permitted = true, failRead = false, failStudent = false, oldSubscription = false, former = false, adjustments = [] } = {}) {
   const calls = [];
   const db = {
     auth: { getUser: async token => { calls.push(['auth', token]); return { data: { user: user ? { id: user } : null }, error: null }; } },
@@ -30,9 +30,10 @@ function route({ user = 'director', permitted = true, failRead = false, failStud
     if (name.endsWith('/stripe/server')) return { getStripe: () => ({}), shouldUseStripeConnect: () => true };
     if (name.endsWith('/finance/billing-month')) return monthHelpers;
     if (name.endsWith('/programs/enrollment-status')) return enrollmentStatus;
-    if (name.endsWith('/finance/cycle-adjustment-server')) return {readCycleAdjustments:async()=>[]};
-    if (name.endsWith('/finance/check-stripe-billing')) return { checkStripeBilling: async (_stripe, sub, options, _deadline, month) => {
+    if (name.endsWith('/finance/cycle-adjustment-server')) return {readCycleAdjustments:async()=>adjustments};
+    if (name.endsWith('/finance/check-stripe-billing')) return { checkStripeBilling: async (_stripe, sub, options, _deadline, month, _observe, scopedAdjustments) => {
       calls.push(['stripe', sub, options.stripeAccount, month?.value]);
+      calls.push(['adjustments',sub,scopedAdjustments.map(a=>a.id)]);
       if (failStudent && sub === 'sub_b') throw new Error('Stripe timeout');
       return { group: 'current', label: 'Up to date', explanation: 'verified', bills: [], checkedAt: new Date().toISOString() };
     } };
@@ -86,4 +87,9 @@ test('database failure does not return an empty all-clear', async () => {
 test('former students are checked for all remaining debt rather than hiding older invoices behind a month filter',async()=>{
  const h=route({former:true,oldSubscription:true});await h.run('Bearer signed-token',{month:'2026-10'});
  const calls=h.calls.filter(c=>c[0]==='stripe');assert.ok(calls.filter(c=>['sub_a','sub_old'].includes(c[1])).every(c=>c[3]===undefined));assert.equal(calls.find(c=>c[1]==='sub_b')[3],'2026-10');
+});
+test('class batch supplies only the checked student\'s own class adjustments',async()=>{
+ const h=route({adjustments:[{id:'own',program_id:'class',student_profile_id:'child-a'},{id:'other-student',program_id:'class',student_profile_id:'child-b'},{id:'other-class',program_id:'foreign',student_profile_id:'child-a'}]});
+ await h.run('Bearer signed-token',{month:'2026-12'});
+ assert.deepEqual(h.calls.filter(c=>c[0]==='adjustments'),[['adjustments','sub_a',['own']],['adjustments','sub_b',['other-student']]]);
 });
